@@ -122,6 +122,14 @@ const markup = (
             <span className="rail-badge-count" id="adminCommsBadge" style={{ display: 'none' }}>0</span>
           </button>
           {" "}
+          <button className="rail-btn" data-tab="ai-news" onClick={(event) => window.switchTab('ai-news', event.currentTarget)} title="AI Disaster Newsroom & Citizen Press Bulletins">
+            <i className="fas fa-newspaper"></i>
+            {" "}
+            <span>AI News</span>
+            {" "}
+            <span className="rail-badge-count" id="adminNewsBadge" style={{ display: 'none' }}>0</span>
+          </button>
+          {" "}
           {/* Bottom Tools & Telemetry Sync Anchor */}
           <div className="rail-bottom-cluster">
             <div className="rail-divider"></div>
@@ -325,6 +333,52 @@ const markup = (
           {/* TAB 6: INTER-PORTAL REAL-TIME COMMS & DISPATCH CHAT */}
           <div className="tab-view-pane" id="tab-interportal-comms">
             <div id="portalChatMount_admin"></div>
+          </div>
+          {/* TAB 7: AI FLOOD NEWSROOM & CITIZEN PRESS BULLETINS */}
+          <div className="tab-view-pane" id="tab-ai-news">
+            <div className="aqua-card anim-card">
+              <div className="card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <h2>
+                    <i className="fas fa-newspaper" style={{ color: "#7c3aed" }}></i>
+                    {" AI Disaster Newsroom & Citizen Bulletins"}
+                  </h2>
+                  <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--muted)" }}>
+                    Groq LLaMA-3.3 continuously monitors field rescues, dispatches, and alerts to draft official press bulletins. Review and approve to publish live on the Public Portal.
+                  </p>
+                </div>
+                <button
+                  className="card-btn-link"
+                  id="btnGenerateAiNews"
+                  onClick={() => window.generateAiNews && window.generateAiNews()}
+                  style={{ background: "#7c3aed", color: "#fff", padding: "8px 14px", borderRadius: "8px", fontWeight: "700", border: "none", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}
+                >
+                  <i className="fas fa-wand-magic-sparkles"></i>
+                  <span>Generate AI News Now</span>
+                </button>
+              </div>
+
+              {/* Status Banner */}
+              <div id="aiNewsStatusBanner" style={{ margin: "14px 0", padding: "10px 14px", background: "#f5f3ff", border: "1px solid #ddd6fe", borderRadius: "8px", fontSize: "12px", color: "#5b21b6", display: "flex", alignItems: "center", gap: "8px" }}>
+                <i className="fas fa-robot" style={{ fontSize: "16px" }}></i>
+                <span><strong>AI News Engine Active:</strong> Evaluates live operational logs across Ground, Warehouse, and Monitoring portals.</span>
+              </div>
+
+              {/* Section 1: Pending Approvals */}
+              <h3 style={{ fontSize: "14px", color: "#072247", margin: "16px 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
+                <i className="fas fa-clock" style={{ color: "#f59e0b" }}></i>
+                <span>Pending Verification &amp; Approval</span>
+                <span id="aiPendingCountBadge" style={{ fontSize: "11px", background: "#fef3c7", color: "#b45309", padding: "2px 8px", borderRadius: "12px", fontWeight: "700" }}>0 Pending</span>
+              </h3>
+              <div id="aiPendingNewsList" style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "24px" }}></div>
+
+              {/* Section 2: Published Citizen News */}
+              <h3 style={{ fontSize: "14px", color: "#072247", margin: "16px 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
+                <i className="fas fa-circle-check" style={{ color: "#16a34a" }}></i>
+                <span>Live on Citizen Portal (Published)</span>
+              </h3>
+              <div id="aiPublishedNewsList" style={{ display: "flex", flexDirection: "column", gap: "10px" }}></div>
+            </div>
           </div>
         </main>
         {/* 4. RIGHT PANEL (NAVIGATION REMOVED + COLORFUL QUICK ACTIONS + LIVE TELEMETRY) */}

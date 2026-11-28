@@ -7,50 +7,14 @@ import { setupRouteGuard } from '../../auth';
 // Static markup, created once so React never re-renders over what the page script builds.
 const markup = (
   <>
-      {/* SPACIOUS HIGH-DEFINITION COMMAND HERO BANNER (MATCHED TO 2ADMIN, 3AUTHORITY & RESCUE BOAT IMAGE) */}
+      {/* GROUND OFFICER COMMAND HERO BANNER */}
       <header className="go-hero-banner anim-card">
-        {/* 1. High-definition NDRF rescue boat team on the right */}
         <div className="go-banner-img-wrap">
-          <img src="/groundofficer_banner.jpg" alt={"Field Operations, NDRF Rescue Boat & Ground Reporting"} className="go-banner-img" />
+          <img src="/groundofficer_banner.png" alt={"Ground Officer Portal — Verify, Report, Support"} className="go-banner-img" />
         </div>
-        {/* 2. Curved Wave Swooshes merging left crisp panel into right photo */}
-        {" "}
-        <svg className="go-banner-swoosh-svg" viewBox="0 0 1200 210" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="goLeftGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#ffffff"></stop>
-              <stop offset="68%" stopColor="#f2f9ff"></stop>
-              <stop offset="92%" stopColor="#e0f2fe"></stop>
-              <stop offset="100%" stopColor="#d6edfc"></stop>
-            </linearGradient>
-          </defs>
-          {/* Left solid backdrop filling from x=0 to curved boundary */}
-          <path d="M0,0 L610,0 C560,55 500,120 420,210 L0,210 Z" fill="url(#goLeftGrad)"></path>
-          {/* Blue Outer Wave Accent */}
-          <path d="M610,0 C560,55 500,120 420,210" stroke="#0ea5e9" strokeWidth="8" fill="none" opacity="0.95"></path>
-          {/* Cyan Highlight Accent */}
-          <path d="M620,0 C570,55 510,120 430,210" stroke="#38bdf8" strokeWidth="3" fill="none" opacity="0.8"></path>
-          {/* Emerald Field Rescue Accent matching rescue operations & foliage */}
-          <path d="M600,0 C550,55 490,120 410,210" stroke="#10b981" strokeWidth="5.5" fill="none" opacity="0.95"></path>
-        </svg>
-        {" "}
-        {/* 3. Ground Officer Banner Inner Content */}
+        {/* Floating Top-Right HUD Action Controls */}
         <div className="go-hero-inner">
-          {/* Top Row: Brand Lockup & HUD Action Controls (Matching 2admin.html & 3authority.html) */}
-          <div className="go-banner-top-row">
-            <div className="hero-brand-lockup">
-              <div className="hero-vertical-pillar"></div>
-              <div className="hero-brand-content">
-                <div className="hero-brand-title-wrap">
-                  <h1 className="hero-brand-title">
-                    NEERA
-                    <span className="hero-brand-cyan">KSHAK</span>
-                  </h1>
-                  <span className="hero-admin-badge" style={{ background: "linear-gradient(135deg, #0d9488 0%, #0284c7 100%)" }}>Ground Officer</span>
-                </div>
-              </div>
-            </div>
-            {/* HUD Action Controls (Matching 2admin.html) */}
+          <div className="go-banner-top-row" style={{ justifyContent: "flex-end" }}>
             <div className="hero-action-controls">
               <div className="hero-ctrl-pill">
                 <i className="fas fa-location-dot" style={{ color: "#38bdf8" }}></i>
@@ -90,21 +54,6 @@ const markup = (
                 <i className="fas fa-right-from-bracket"></i>
                 {" Logout "}
               </a>
-            </div>
-          </div>
-          {/* Main Banner Headline & Eyebrow Pill */}
-          <div className="go-banner-main-content">
-            <div className="go-banner-text-block">
-              <span className="auth-eyebrow-pill">
-                <i className="fas fa-person-walking-luggage" style={{ color: "#0d9488" }}></i>
-                {" FIELD OPERATIONS & DISASTER RESPONSE COMMAND "}
-              </span>
-              <h2 className="auth-banner-headline">
-                {"Field Operations, Physical Delivery Verification & Ground Reporting"}
-              </h2>
-              <p className="auth-banner-description">
-                {"Verify physical relief deliveries dispatched by Godown Manager, report live village flood depth & stranded populations, submit SOS escalations, and coordinate NDRF/SDRF rescue operations."}
-              </p>
             </div>
           </div>
         </div>

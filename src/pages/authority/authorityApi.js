@@ -26,112 +26,13 @@ export function getCurrentAuthorityState() {
 }
 
 function getDefaultAuthoritySeed() {
-  const seed = (typeof window !== 'undefined' && window.NEERAKSHAK_SEED_DATA && window.NEERAKSHAK_SEED_DATA.authority) || {};
   return {
-    villages: Array.isArray(seed.villages) ? JSON.parse(JSON.stringify(seed.villages)) : [
-      {
-        id: 'V-01',
-        name: 'Palashbari Riverside Ward 2',
-        block: 'Palashbari Circle',
-        severity: 'Critical',
-        pop: 4200,
-        waterStatus: 'Brahmaputra at 18.2 m (Above Danger Level)',
-        assessedNeed: { boats: 4, jackets: 60, food: 500, meds: 80 },
-        lat: 26.132,
-        lng: 91.515
-      },
-      {
-        id: 'V-02',
-        name: 'Chaygaon Lowland Belt',
-        block: 'Chaygaon Circle',
-        severity: 'High',
-        pop: 3650,
-        waterStatus: 'Kolong Basin at 14.6 m (Rising)',
-        assessedNeed: { boats: 2, jackets: 30, food: 450, meds: 65 },
-        lat: 26.052,
-        lng: 91.225
-      },
-      {
-        id: 'V-03',
-        name: 'Goroimari Char Cluster',
-        block: 'Goroimari Circle',
-        severity: 'Moderate',
-        pop: 2800,
-        waterStatus: 'Waterlogging watch on approach road',
-        assessedNeed: { boats: 1, jackets: 15, food: 250, meds: 40 },
-        lat: 26.095,
-        lng: 91.34
-      },
-      {
-        id: 'V-04',
-        name: 'Boko Upland Sector',
-        block: 'Boko Circle',
-        severity: 'Normal',
-        pop: 1780,
-        waterStatus: 'Drainage normal; monitoring runoff',
-        assessedNeed: { boats: 0, jackets: 0, food: 100, meds: 20 },
-        lat: 25.98,
-        lng: 91.24
-      }
-    ],
-    requests: Array.isArray(seed.requests) ? JSON.parse(JSON.stringify(seed.requests)) : [
-      {
-        id: 'REQ-204',
-        from: 'Ground Officer – Palashbari',
-        village: 'Palashbari Riverside Ward 2',
-        items: '4 Rescue Boats, 60 Life Jackets',
-        urgency: 'Critical',
-        status: 'Pending',
-        reason: 'Awaiting Authority review',
-        timestamp: '10:30 AM'
-      },
-      {
-        id: 'REQ-205',
-        from: 'Relief Camp Desk – Chaygaon',
-        village: 'Chaygaon Lowland Belt',
-        items: '450 Food Packets, 65 Medicine Kits',
-        urgency: 'High',
-        status: 'Pending',
-        reason: 'Awaiting Authority review',
-        timestamp: '09:45 AM'
-      }
-    ],
-    allocations: Array.isArray(seed.allocations) ? JSON.parse(JSON.stringify(seed.allocations)) : [
-      {
-        id: 'ALC-501',
-        village: 'Palashbari Riverside Ward 2',
-        summary: '4 Boats, 60 Jackets, 500 Food, 80 Meds',
-        godownStatus: 'Sent to Godown Manager • Preparing Dispatch',
-        deliveryProgress: 65,
-        timestamp: '11:00 AM'
-      }
-    ],
-    coordinations: Array.isArray(seed.coordinations) ? JSON.parse(JSON.stringify(seed.coordinations)) : [
-      {
-        id: 'CORD-101',
-        agency: 'NDRF (1st Bn)',
-        sector: 'Palashbari Riverside Ward 2',
-        update: 'Coordinated via DEOC Control Room; 2 NDRF boat teams evacuating stranded families under independent command.',
-        timestamp: '10:15 AM'
-      }
-    ],
-    operations: Array.isArray(seed.operations) ? JSON.parse(JSON.stringify(seed.operations)) : [
-      {
-        id: 'OP-301',
-        title: 'Palashbari Embankment Evacuation',
-        status: 'Ongoing',
-        summary: '140 residents evacuated to Palashbari Govt. HS Relief Camp; boat shuttle active.',
-        timestamp: 'Active'
-      }
-    ],
-    logs: Array.isArray(seed.logs) ? JSON.parse(JSON.stringify(seed.logs)) : [
-      {
-        id: 'LOG-01',
-        time: '10:35 AM',
-        actor: 'District Authority (DDMA)',
-        note: 'Authority operational dashboard initialized and synchronized with CWC telemetry.'
-      }
-    ]
+    villages: [],
+    requests: [],
+    allocations: [],
+    coordinations: [],
+    operations: [],
+    logs: []
   };
 }
 

@@ -253,6 +253,17 @@ NEERAKSHAK development commenced on **12 November 2026**, progressing through **
 
 ---
 
+### 🔹 Version 2.6.0 (29 November 2026) — Citizen Localization, Groq AI Newsroom & Live Weather Radar
+* **Commit Reference:** `5fff55e`, `098b6d9`, `46e9c70`, `b91a8bf` *(29 November 2026)*
+* **Key Architecture & Deliverables:**
+  - Integrated **Groq LLaMA LLM API (`openai/gpt-oss-120b`)** synthesizing real-time journalist-grade flood news bulletins from multi-agency operational logs.
+  - Engineered **Admin AI News Approval Workflow**: review pending AI news drafts with single-click verification and publishing live to citizen portals.
+  - Deployed **Open-Meteo High-Resolution Live Weather Radar**: real-time temperature, feels-like, 24-hr precipitation accumulation (mm), wind velocity, and 3-day rainfall forecasts.
+  - Added **Public Citizen Localization Engine**: interactive basin selector dropdowns (Kosi, Brahmaputra, Ganga, Mahanadi, Panchganga) dynamically updating river gauges, weather, and relief shelters.
+  - Connected all 8 Citizen Action Tiles (Alerts, Camps, Contacts, Incident Reporting, Safety, Support, Weather, News) directly to live MongoDB collections.
+
+---
+
 ## 🔌 API Endpoints & Backend Architecture
 
 The backend exposes clean REST endpoints powered by `server/lib/db.js`:

@@ -108,6 +108,8 @@ flowchart TD
         API_Godown["/api/godown/*"]:::server
         API_Ground["/api/ground/*"]:::server
         API_Mon["/api/monitoring/*"]:::server
+        API_Cit["/api/citizen/* & Weather"]:::server
+        Groq_AI["Groq LLaMA-3.3 AI Newsroom"]:::server
         DB_Adapter["server/lib/db.js Engine"]:::server
     end
 
@@ -126,6 +128,7 @@ flowchart TD
         M6[("monitoring_return_cases")]:::db
         M7[("monitoring_history_cases")]:::db
         M8[("monitoring_chats")]:::db
+        M9[("citizen_incidents & citizen_news")]:::db
     end
 
     ClientLayer <--> ServerLayer

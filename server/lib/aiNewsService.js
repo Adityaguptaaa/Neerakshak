@@ -4,9 +4,12 @@
 import { getDatabase } from './mongodb.js';
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
-const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
 
 export const aiNewsService = {
+  getAvailableModels() {
+    return [...GROQ_MODELS];
+  },
   /**
    * Synthesize real-time breaking news bulletins using Groq AI
    * Analyzes live operational state across Admin, Authority, Godown, Ground, and Monitoring.

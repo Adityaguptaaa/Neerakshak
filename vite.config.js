@@ -6,7 +6,7 @@ function adminBackendPlugin() {
     name: 'admin-backend-fallback',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url && req.url.startsWith('/api/admin')) {
+        if (req.url && req.url.startsWith('/api/admin') && !req.url.startsWith('/api/admin/news')) {
           try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 500);
@@ -42,7 +42,7 @@ function adminBackendPlugin() {
           }
 
           let body = {};
-          if (method === 'POST') {
+          if (method === 'POST' || method === 'PATCH') {
             const chunks = [];
             for await (const chunk of req) chunks.push(chunk);
             try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch (e) {}
@@ -136,10 +136,23 @@ function adminBackendPlugin() {
               res.end(JSON.stringify({ success: true, data: facility }));
               return;
             }
+            if (method === 'DELETE') {
+              const id = parsedUrl.searchParams.get('id');
+              if (id) await adminDb.deleteFacility(id);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true }));
+              return;
+            }
           }
 
           // Weather telemetry
           if (pathname === '/api/admin/weather') {
+            if (method === 'POST') {
+              const weather = await adminDb.saveWeather(body);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: weather }));
+              return;
+            }
             res.statusCode = 200;
             res.end(JSON.stringify({ success: true, data: data.weather || {} }));
             return;
@@ -562,7 +575,7 @@ function monitoringBackendPlugin() {
           const { monitoringDb, announcementsDb } = await import('./server/lib/db.js');
 
           let body = {};
-          if (method === 'POST') {
+          if (method === 'POST' || method === 'PATCH') {
             const chunks = [];
             for await (const chunk of req) chunks.push(chunk);
             try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch (e) {}
@@ -654,6 +667,16 @@ function citizenBackendPlugin() {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         if (req.url && (req.url.startsWith('/api/citizen') || req.url.startsWith('/api/admin/news') || req.url.startsWith('/api/weather'))) {
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 500);
+            const check = await fetch('http://localhost:5000/api/citizen/news', { method: 'OPTIONS', signal: controller.signal });
+            clearTimeout(timeoutId);
+            if (check.ok || check.status === 200) {
+              return next();
+            }
+          } catch (e) {}
+
           const parsedUrl = new URL(req.url, 'http://localhost:5173');
           const pathname = parsedUrl.pathname;
           const method = req.method;
@@ -670,7 +693,7 @@ function citizenBackendPlugin() {
           }
 
           let body = {};
-          if (method === 'POST') {
+          if (method === 'POST' || method === 'PATCH') {
             const chunks = [];
             for await (const chunk of req) chunks.push(chunk);
             try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch (e) {}
@@ -715,6 +738,12 @@ function citizenBackendPlugin() {
                 const rec = await citizenDb.saveIncident(body);
                 res.statusCode = 200;
                 res.end(JSON.stringify({ success: true, data: rec }));
+                return;
+              }
+              if (method === 'PATCH') {
+                const updated = await citizenDb.acknowledgeIncident(body.id, body.status || 'ACKNOWLEDGED_BY_ADMIN');
+                res.statusCode = 200;
+                res.end(JSON.stringify({ success: true, data: updated }));
                 return;
               }
               const list = await citizenDb.getIncidents();
@@ -764,6 +793,11 @@ function citizenBackendPlugin() {
             try {
               const { aiNewsService } = await import('./server/lib/aiNewsService.js');
               const pub = await aiNewsService.approveDraft(body.id, body.approvedBy || 'District Admin');
+              if (!pub) {
+                res.statusCode = 404;
+                res.end(JSON.stringify({ success: false, error: 'Draft not found or already published' }));
+                return;
+              }
               res.statusCode = 200;
               res.end(JSON.stringify({ success: true, data: pub }));
               return;

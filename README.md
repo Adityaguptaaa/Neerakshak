@@ -283,6 +283,13 @@ The backend exposes clean REST endpoints powered by `server/lib/db.js`:
 | **Ground** | `/api/ground/clearance` | `POST` | Confirm *"Situation Under Control"* & unlock return intake |
 | **Monitoring** | `/api/monitoring/cases` | `GET`, `POST` | DEOC lifecycle audit, return reconciliation & forensic case closure|
 | **Comms** | `/api/monitoring/chat` | `GET`, `POST` | Full-duplex inter-portal real-time messaging engine |
+| **Citizen** | `/api/citizen/weather` | `GET` | High-resolution atmospheric telemetry & 3-day precipitation forecast |
+| **Citizen** | `/api/citizen/news` | `GET` | Published breaking news bulletins verified by District Command |
+| **Citizen** | `/api/citizen/incident` | `GET`, `POST` | Citizen emergency waterlogging & rescue incident submission |
+| **Citizen** | `/api/citizen/stats` | `GET` | Live multi-agency operations overview counts from MongoDB |
+| **Admin AI** | `/api/admin/news/generate` | `POST` | On-demand Groq LLaMA breaking news synthesis from operational logs |
+| **Admin AI** | `/api/admin/news/drafts` | `GET` | List pending AI news drafts awaiting official administration review |
+| **Admin AI** | `/api/admin/news/approve` | `POST` | Single-click verification and publication of news to Citizen Portal |
 
 ---
 

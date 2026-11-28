@@ -27,14 +27,13 @@ export function getCurrentGroundState() {
 }
 
 export function getDefaultGroundSeed() {
-  const seed = (typeof window !== 'undefined' && window.NEERAKSHAK_SEED_DATA && window.NEERAKSHAK_SEED_DATA.groundOfficer) || {};
   return {
-    areas: Array.isArray(seed.areas) ? JSON.parse(JSON.stringify(seed.areas)) : [],
-    deliveries: Array.isArray(seed.deliveries) ? JSON.parse(JSON.stringify(seed.deliveries)) : [],
-    fieldReports: Array.isArray(seed.fieldReports) ? JSON.parse(JSON.stringify(seed.fieldReports)) : [],
-    operations: Array.isArray(seed.operations) ? JSON.parse(JSON.stringify(seed.operations)) : [],
-    returns: Array.isArray(seed.returns) ? JSON.parse(JSON.stringify(seed.returns)) : [],
-    notifications: Array.isArray(seed.notifications) ? JSON.parse(JSON.stringify(seed.notifications)) : []
+    areas: [],
+    deliveries: [],
+    fieldReports: [],
+    operations: [],
+    returns: [],
+    notifications: []
   };
 }
 

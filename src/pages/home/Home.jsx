@@ -5,6 +5,34 @@ import initHomePage from './home.legacy.js';
 // Static markup, created once so React never re-renders over what the page script builds.
 const markup = (
   <>
+      {/* CITIZEN LOCATION ACCESS BANNER (PROMPTS LOCATION ACCESS / BASIN SELECTION) */}
+      <div className="citizen-location-banner" id="citizenLocationBanner" style={{ display: "none" }}>
+        <div className="clb-inner">
+          <div className="clb-left">
+            <span className="clb-icon-pulse"><i className="fas fa-location-crosshairs"></i></span>
+            <div className="clb-text">
+              <strong>Localize Disaster Telemetry:</strong>
+              <span>Select your river basin or district to view real-time flood gauges, designated relief camps, and rainfall advisories.</span>
+            </div>
+          </div>
+          <div className="clb-right">
+            <select id="bannerBasinSelect" className="clb-basin-select" onChange={(e) => window.changeCitizenBasin && window.changeCitizenBasin(e.target.value)}>
+              <option value="bk">📍 Kosi Basin (Bihar - Saharsa/Supaul/Purnia)</option>
+              <option value="ab">📍 Brahmaputra Basin (Assam - Kamrup/Guwahati)</option>
+              <option value="bg">📍 Ganga & Son Basin (Bihar - Patna/Bhagalpur)</option>
+              <option value="om">📍 Mahanadi Basin (Odisha - Cuttack/Naraj)</option>
+              <option value="mp">📍 Panchganga Basin (Maharashtra - Kolhapur)</option>
+            </select>
+            <button type="button" className="clb-btn-confirm" id="btnConfirmBasin" onClick={() => window.confirmCitizenBasin && window.confirmCitizenBasin()}>
+              Confirm Basin
+            </button>
+            <button type="button" className="clb-btn-close" id="btnCloseLocationBanner" onClick={() => window.dismissCitizenBanner && window.dismissCitizenBanner()} title="Dismiss">
+              <i className="fas fa-times"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div className="scroll-progress-bar" id="scrollProgressBar"></div>
       {/* NAVBAR (CLEAN WHITE GOVERNMENT BAR + IMAGE 1 LOGO) */}
       <nav className="navbar">
@@ -69,6 +97,21 @@ const markup = (
               <span className="brand-tagline-text">{"Integrated Flood Monitoring & Disaster Coordination Platform"}</span>
             </div>
           </a>
+          {/* Location Basin Dropdown Indicator in Navbar */}
+          <div className="nav-basin-pill" style={{ display: "flex", alignItems: "center", gap: "6px", background: "#f0f9ff", border: "1px solid #bae6fd", padding: "4px 10px", borderRadius: "18px", marginLeft: "10px" }}>
+            <i className="fas fa-location-dot" style={{ color: "#0284c7", fontSize: "11px" }}></i>
+            <select
+              id="navBasinSelect"
+              style={{ border: "none", background: "transparent", color: "#0369a1", fontWeight: "700", fontSize: "11px", outline: "none", cursor: "pointer" }}
+              onChange={(e) => window.changeCitizenBasin && window.changeCitizenBasin(e.target.value)}
+            >
+              <option value="bk">Kosi Basin (Bihar - Saharsa/Supaul)</option>
+              <option value="ab">Brahmaputra Basin (Assam - Kamrup)</option>
+              <option value="bg">Ganga &amp; Son Basin (Bihar - Patna)</option>
+              <option value="om">Mahanadi Basin (Odisha - Cuttack)</option>
+              <option value="mp">Panchganga Basin (Maharashtra)</option>
+            </select>
+          </div>
           {" "}
           {/* EXACT EXISTING NAVBAR OPTIONS (UNTOUCHED) */}
           <ul className="nav-links">
@@ -178,11 +221,11 @@ const markup = (
               </div>
             </div>
           </div>
-          {/* Right Floating Card: Current Situation (Populated from seed.js) */}
+          {/* Right Floating Card: Current Situation */}
           <div className="situation-card reveal-right">
             <div className="situation-header">
               <h3>
-                <i className="far fa-user-circle" style={{ color: "#072247" }}></i>
+                <i className="fas fa-water" style={{ color: "#072247" }}></i>
                 {" Current Situation"}
               </h3>
               <span className="status-live-solid">
@@ -190,7 +233,22 @@ const markup = (
                 {" Live"}
               </span>
             </div>
-            {/* Dynamic River Telemetry List populated from seed.js */}
+            {/* Dynamic Basin Selector */}
+            <div className="situation-basin-bar" style={{ padding: "6px 10px", background: "#f0f9ff", borderRadius: "6px", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px", border: "1px solid #bae6fd" }}>
+              <i className="fas fa-location-crosshairs" style={{ color: "#0284c7", fontSize: "12px" }}></i>
+              <select
+                id="heroBasinSelect"
+                style={{ width: "100%", border: "none", background: "transparent", fontSize: "11px", fontWeight: "700", color: "#0369a1", outline: "none", cursor: "pointer" }}
+                onChange={(e) => window.changeCitizenBasin && window.changeCitizenBasin(e.target.value)}
+              >
+                <option value="bk">Kosi River Basin (Bihar - Saharsa / Supaul / Purnia)</option>
+                <option value="ab">Brahmaputra River Basin (Assam - Kamrup / Guwahati)</option>
+                <option value="bg">Ganga &amp; Son Basin (Bihar - Patna / Bhagalpur)</option>
+                <option value="om">Mahanadi Basin (Odisha - Cuttack / Naraj)</option>
+                <option value="mp">Panchganga Basin (Maharashtra - Kolhapur)</option>
+              </select>
+            </div>
+            {/* Dynamic River Telemetry List */}
             <div className="situation-rivers-list" id="seedRiverList"></div>
           </div>
         </div>
@@ -876,39 +934,49 @@ const markup = (
             </button>
           </div>
           <p style={{ fontSize: "12px", color: "#475569", margin: "6px 0 12px" }}>
-            {" Direct citizen submission to Kamrup District Disaster Control Room: "}
+            {" Direct citizen submission to District Disaster Emergency Operations Center (DEOC 1077): "}
           </p>
-          <form onSubmit={(event) => window.handleIncidentSubmit(event)}>
+          <form id="citizenIncidentForm" onSubmit={(event) => window.handleIncidentSubmit(event)}>
+            <div className="form-group">
+              <label>Incident Category *</label>
+              <select className="form-input" id="incCategory" required defaultValue="Waterlogging / Inundation">
+                <option value="Waterlogging / Inundation">Waterlogging / Inundation Danger</option>
+                <option value="Embankment Breach / Seepage">Embankment Breach / Seepage</option>
+                <option value="Stranded Citizens Needing Boat">Stranded Citizens Needing Boat Rescue</option>
+                <option value="Emergency Relief Supplies Needed">Emergency Food/Water/Medical Supplies Needed</option>
+                <option value="Road Access Submerged">Road / Bridge Submerged (Access Blocked)</option>
+              </select>
+            </div>
             <div className="form-group">
               <label>Affected Village / Ward / Location *</label>
               {" "}
-              <input type="text" className="form-input" placeholder="e.g. Chaygaon Ward 4 near river embankment" required />
+              <input type="text" className="form-input" id="incLocation" placeholder="e.g. Supaul Embankment Ward 4 near river ghat" required />
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
               <div className="form-group">
                 <label>Water Depth (Approx in ft)</label>
                 {" "}
-                <input type="number" step="0.5" className="form-input" placeholder="e.g. 3.5 ft" />
+                <input type="number" step="0.5" className="form-input" id="incDepth" placeholder="e.g. 3.5 ft" />
               </div>
               <div className="form-group">
                 <label>Stranded Persons Count</label>
                 {" "}
-                <input type="number" className="form-input" placeholder="e.g. 15" />
+                <input type="number" className="form-input" id="incStranded" placeholder="e.g. 15" />
               </div>
             </div>
             <div className="form-group">
               <label>Citizen Contact Number *</label>
               {" "}
-              <input type="tel" className="form-input" placeholder="e.g. 9876543210" required />
+              <input type="tel" className="form-input" id="incPhone" placeholder="e.g. 9876543210" required />
             </div>
             <div className="form-group">
               <label>Situation Details / Urgent Needs</label>
               {" "}
-              <textarea className="form-input" rows="3" placeholder="Describe current situation, medical emergency, food/water needs..." />
+              <textarea className="form-input" id="incDetails" rows="3" placeholder="Describe current situation, medical emergency, food/water needs..." />
             </div>
             <button type="submit" className="btn-submit-login" style={{ background: "#dc2626" }}>
               <i className="fas fa-paper-plane"></i>
-              {" Submit Incident to Emergency Control "}
+              {" Submit Incident to Emergency Control Room "}
             </button>
           </form>
         </div>

@@ -645,8 +645,191 @@ function monitoringBackendPlugin() {
   };
 }
 
+function citizenBackendPlugin() {
+  return {
+    name: 'citizen-backend-fallback',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.url && (req.url.startsWith('/api/citizen') || req.url.startsWith('/api/admin/news') || req.url.startsWith('/api/weather'))) {
+          const parsedUrl = new URL(req.url, 'http://localhost:5173');
+          const pathname = parsedUrl.pathname;
+          const method = req.method;
+
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+
+          if (method === 'OPTIONS') {
+            res.statusCode = 200;
+            res.end();
+            return;
+          }
+
+          let body = {};
+          if (method === 'POST') {
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch (e) {}
+          }
+
+          // Live Weather Route
+          if (pathname === '/api/citizen/weather' || pathname === '/api/weather') {
+            const basin = parsedUrl.searchParams.get('basin') || 'bk';
+            try {
+              const { weatherService } = await import('./server/lib/weatherService.js');
+              const w = await weatherService.getLiveWeather(basin);
+              res.statusCode = 200;
+              res.end(JSON.stringify(w));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Citizen Published News
+          if (pathname === '/api/citizen/news') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              const news = await aiNewsService.getPublishedNews(15);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: news }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Citizen Incident Reporting
+          if (pathname === '/api/citizen/incident') {
+            try {
+              const { citizenDb } = await import('./server/lib/db.js');
+              if (method === 'POST') {
+                const rec = await citizenDb.saveIncident(body);
+                res.statusCode = 200;
+                res.end(JSON.stringify({ success: true, data: rec }));
+                return;
+              }
+              const list = await citizenDb.getIncidents();
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: list }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Citizen Portal Live Stats
+          if (pathname === '/api/citizen/stats') {
+            try {
+              const basin = parsedUrl.searchParams.get('basin') || 'bk';
+              const { citizenDb } = await import('./server/lib/db.js');
+              const stats = await citizenDb.getCitizenPortalStats(basin);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: stats }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Admin AI News Drafts
+          if (pathname === '/api/admin/news/drafts') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              const drafts = await aiNewsService.getDrafts('pending_approval');
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: drafts }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Admin AI News Approve & Publish
+          if (pathname === '/api/admin/news/approve' && method === 'POST') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              const pub = await aiNewsService.approveDraft(body.id, body.approvedBy || 'District Admin');
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: pub }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Admin AI News Reject
+          if (pathname === '/api/admin/news/reject' && method === 'POST') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              const ok = await aiNewsService.rejectDraft(body.id);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: ok }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Admin Generate AI News On-Demand via Groq
+          if (pathname === '/api/admin/news/generate' && method === 'POST') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              const drafts = await aiNewsService.generateNewsFromLiveState(body.context || null);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: drafts }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+
+          // Admin Published News List & Deletion
+          if (pathname === '/api/admin/news/published') {
+            try {
+              const { aiNewsService } = await import('./server/lib/aiNewsService.js');
+              if (method === 'DELETE') {
+                const id = parsedUrl.searchParams.get('id') || body.id;
+                const ok = await aiNewsService.deletePublishedNews(id);
+                res.statusCode = 200;
+                res.end(JSON.stringify({ success: ok }));
+                return;
+              }
+              const list = await aiNewsService.getPublishedNews(50);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, data: list }));
+              return;
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ success: false, error: err.message }));
+              return;
+            }
+          }
+        }
+        next();
+      });
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), adminBackendPlugin(), authorityBackendPlugin(), godownBackendPlugin(), groundBackendPlugin(), monitoringBackendPlugin()],
+  plugins: [react(), adminBackendPlugin(), authorityBackendPlugin(), godownBackendPlugin(), groundBackendPlugin(), monitoringBackendPlugin(), citizenBackendPlugin()],
   server: {
     proxy: {
       '/api': {

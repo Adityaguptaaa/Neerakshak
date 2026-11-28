@@ -134,8 +134,8 @@ export default function initHomePage() {
     // B. Live Meteorological & Atmospheric Weather
     loadLiveWeather(currentBasin);
 
-    // C. Approved AI Breaking News Bulletins
-    loadCitizenNews();
+    // C. Live Breaking Ticker (Admin Alerts) + Published AI News Stack
+    loadCitizenNews(currentBasin);
 
     // D. Live Real-Data 6-Stats Counters (from MongoDB)
     loadCitizenStats(currentBasin);
@@ -201,64 +201,92 @@ export default function initHomePage() {
     }
   }
 
-  // --- C. Citizen AI News Bulletins ---
-  async function loadCitizenNews() {
+  // --- C. Live Ticker (Admin Alerts + News) & Latest Updates Stack (AI News) ---
+  async function loadCitizenNews(basin) {
     const tickerBox = document.getElementById('seedTickerTrack');
     const newsBox = document.getElementById('seedNewsStack');
+    const currentBasin = basin || getActiveBasin();
 
     try {
-      const res = await fetch('/api/citizen/news');
-      if (res.ok) {
-        const json = await res.json();
-        const news = json.data || [];
-        window.__CITIZEN_NEWS__ = news;
+      const [newsRes, alertsRes] = await Promise.all([
+        fetch('/api/citizen/news', { cache: 'no-store' }),
+        fetch(`/api/admin/alerts?basin=${encodeURIComponent(currentBasin)}`, { cache: 'no-store' })
+      ]);
 
+      const news = newsRes.ok ? ((await newsRes.json()).data || []) : [];
+      const alerts = alertsRes.ok ? ((await alertsRes.json()).data || []) : [];
+      window.__CITIZEN_NEWS__ = news;
+      window.__ADMIN_ALERTS__ = alerts;
+
+      // IMAGE 1: Top Breaking Ticker — Admin Alerts formatted as Live Bulletins + Published AI News
+      if (tickerBox) {
+        const tickerItems = [];
+        alerts.forEach(a => {
+          const sev = (a.severity || 'ALERT').toUpperCase();
+          const icon = sev === 'CRITICAL' || sev === 'HIGH' ? '🚨' : '⚠️';
+          tickerItems.push(`${icon} [${sev}] ${a.title} — ${a.location || 'District Sector'}${a.desc ? ': ' + a.desc : ''}`);
+        });
+        news.forEach(n => {
+          tickerItems.push(`📰 [${n.category || 'AI NEWS'}] ${n.headline} (${n.location || 'DEOC'})`);
+        });
+
+        if (tickerItems.length > 0) {
+          const duplicated = [...tickerItems, ...tickerItems];
+          tickerBox.innerHTML = duplicated.map(text => `
+            <span class="ticker-item" style="cursor:pointer;" onclick="openCitizenModal('${alerts.length > 0 && text.includes('[') && !text.startsWith('📰') ? 'alerts' : 'news'}')">${text}</span>
+            <span class="ticker-sep">|</span>
+          `).join('');
+        } else {
+          tickerBox.innerHTML = `<span class="ticker-item">🔴 District DEOC Control Room Active 24×7 • Helpline: 1077 | National Emergency Response: 112 | Ambulance: 108</span>`;
+        }
+      }
+
+      // IMAGE 2: "Latest Updates & News" — List all Admin-Published AI News cleanly
+      if (newsBox) {
         if (news.length > 0) {
-          // Render Live News Ticker
-          if (tickerBox) {
-            const headlines = news.map(n => `🔴 ${n.headline} (${n.location || 'DEOC Alert'})`);
-            const duplicated = [...headlines, ...headlines];
-            tickerBox.innerHTML = duplicated.map(text => `
-              <span class="ticker-item">${text}</span>
-              <span class="ticker-sep">|</span>
-            `).join('');
-          }
-
-          // Render Latest Updates News Stack
-          if (newsBox) {
-            newsBox.innerHTML = news.slice(0, 4).map(item => `
-              <article class="news-item-row" onclick="openCitizenModal('news')">
-                <div class="news-thumb-wrap">
-                  <img src="${item.image || '/Gemini_Generated_Image_q9w16bq9w16bq9w1.png'}" alt="${item.headline}" class="news-thumb-img" onerror="this.src='/Gemini_Generated_Image_q9w16bq9w16bq9w1.png';" />
+          newsBox.innerHTML = news.map(item => `
+            <article class="news-item-row" onclick="openCitizenModal('news')">
+              <div class="news-thumb-wrap">
+                <img src="${item.image || '/Gemini_Generated_Image_q9w16bq9w16bq9w1.png'}" alt="${item.headline}" class="news-thumb-img" onerror="this.src='/Gemini_Generated_Image_q9w16bq9w16bq9w1.png';" />
+              </div>
+              <div class="news-item-body">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                  <span class="news-category-pill ${item.categoryClass || 'cat-river'}">${item.category || 'AI NEWS'}</span>
+                  <span style="font-size:9.5px; font-weight:700; color:${item.urgency === 'CRITICAL' ? '#dc2626' : '#b45309'};">${item.urgency || 'LIVE'}</span>
                 </div>
-                <div class="news-item-body">
-                  <span class="news-category-pill ${item.categoryClass || 'cat-river'}">${item.category}</span>
-                  <h4 class="news-item-headline">${item.headline}</h4>
-                  <div class="news-item-meta">
-                    <i class="far fa-clock"></i> ${item.timestamp || 'Live'} • <span style="color:#0284c7; font-weight:600;">Verified by District Admin</span>
-                  </div>
+                <h4 class="news-item-headline">${item.headline}</h4>
+                <p style="margin:2px 0 4px; font-size:11px; color:#475569; line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">${item.summary || item.details || ''}</p>
+                <div class="news-item-meta">
+                  <i class="far fa-clock"></i> ${item.timestampFormatted || item.timestamp || 'Live'} • <span style="color:#0284c7; font-weight:600;">${item.location || 'Verified by District Admin'}</span>
                 </div>
-              </article>
-            `).join('');
-          }
-          return;
+              </div>
+            </article>
+          `).join('');
+        } else if (alerts.length > 0) {
+          // If no AI news published yet, surface latest Admin alerts cleanly so card isn't empty
+          newsBox.innerHTML = alerts.slice(0, 4).map(a => `
+            <article class="news-item-row" onclick="openCitizenModal('alerts')">
+              <div class="news-item-body">
+                <span class="news-category-pill cat-alert">${(a.severity || 'ALERT').toUpperCase()} BULLETIN</span>
+                <h4 class="news-item-headline">${a.title}</h4>
+                <p style="margin:2px 0 4px; font-size:11px; color:#475569; line-height:1.35;">${a.desc || a.description || 'Official alert active.'}</p>
+                <div class="news-item-meta">
+                  <i class="fas fa-location-dot"></i> ${a.location || 'District Sector'} • <span style="color:#dc2626; font-weight:600;">Issued by Admin</span>
+                </div>
+              </div>
+            </article>
+          `).join('');
+        } else {
+          newsBox.innerHTML = `
+            <div style="padding: 16px; text-align: center; color: #64748b; font-size: 12px; background: #f8fafc; border-radius: 8px;">
+              <i class="fas fa-bullhorn" style="color: #0284c7; font-size: 16px; margin-bottom: 6px;"></i><br>
+              No published AI news bulletins yet. Verify &amp; publish AI drafts in Admin Newsroom to show here.
+            </div>
+          `;
         }
       }
     } catch (e) {
       console.warn('loadCitizenNews error:', e);
-    }
-
-    // Default Ticker & Stack when no news is published
-    if (tickerBox) {
-      tickerBox.innerHTML = `<span class="ticker-item">🔴 District DEOC Control Room Active 24×7 • Helpline: 1077 | National Emergency Response: 112 | Ambulance: 108</span>`;
-    }
-    if (newsBox) {
-      newsBox.innerHTML = `
-        <div style="padding: 16px; text-align: center; color: #64748b; font-size: 12px; background: #f8fafc; border-radius: 8px;">
-          <i class="fas fa-bullhorn" style="color: #0284c7; font-size: 16px; margin-bottom: 6px;"></i><br>
-          No unread emergency press bulletins. Normal disaster telemetry watch active across district wards.
-        </div>
-      `;
     }
   }
 
@@ -351,8 +379,21 @@ export default function initHomePage() {
   function checkNavAuthStatus() {
     let authUser = null;
     try {
-      const stored = sessionStorage.getItem('neerakshak_user');
-      if (stored) authUser = JSON.parse(stored);
+      const sessionRaw = sessionStorage.getItem('neerakshak_session');
+      if (sessionRaw) {
+        authUser = JSON.parse(sessionRaw);
+      } else {
+        const isLogged = sessionStorage.getItem('neerakshak_logged_in') === 'true';
+        const role = sessionStorage.getItem('neerakshak_role');
+        const userStr = sessionStorage.getItem('neerakshak_user');
+        if (isLogged && role) {
+          let parsedUser = null;
+          try { parsedUser = userStr ? JSON.parse(userStr) : null; } catch (err) {}
+          authUser = (parsedUser && typeof parsedUser === 'object')
+            ? parsedUser
+            : { user: userStr || 'OFFICER', role };
+        }
+      }
     } catch (e) {}
 
     const btnLogin = document.getElementById('navOfficialLogin');
@@ -364,12 +405,23 @@ export default function initHomePage() {
     const dropLink = document.getElementById('dropdownDashboardLink');
 
     if (authUser && authUser.role) {
+      const roleKey = String(authUser.role).toLowerCase();
+      const roleLabels = {
+        admin: 'Admin',
+        authority: 'Authority',
+        godown: 'Godown',
+        ground: 'Ground Officer',
+        'ground-officer': 'Ground Officer',
+        monitoring: 'Monitoring'
+      };
+      const userIdText = String(authUser.user || authUser.userId || authUser.username || 'DEOC_OFFICER').toUpperCase();
+
       if (btnLogin) btnLogin.style.display = 'none';
       if (profileWrap) profileWrap.style.display = 'flex';
-      if (nameEl) nameEl.textContent = authUser.name || 'Official Officer';
-      if (badgeEl) badgeEl.textContent = (authUser.role || 'Officer').toUpperCase();
-      if (dropId) dropId.textContent = authUser.userId || authUser.username || 'DEOC_OFFICER';
-      if (dropRole) dropRole.textContent = authUser.title || `${authUser.role} Portal`;
+      if (nameEl) nameEl.textContent = authUser.name || userIdText;
+      if (badgeEl) badgeEl.textContent = (authUser.roleName || roleLabels[roleKey] || roleKey).toUpperCase();
+      if (dropId) dropId.textContent = userIdText;
+      if (dropRole) dropRole.textContent = authUser.department || authUser.title || `${roleLabels[roleKey] || authUser.role} Portal`;
 
       const routeMap = {
         admin: '/admin',
@@ -379,7 +431,7 @@ export default function initHomePage() {
         'ground-officer': '/ground-officer',
         monitoring: '/monitoring'
       };
-      if (dropLink) dropLink.href = routeMap[authUser.role] || '/admin';
+      if (dropLink) dropLink.href = routeMap[roleKey] || '/admin';
     } else {
       if (btnLogin) btnLogin.style.display = 'inline-flex';
       if (profileWrap) profileWrap.style.display = 'none';
@@ -415,31 +467,54 @@ export default function initHomePage() {
 
     const currentBasin = getActiveBasin();
 
-    // 1. Flood Alerts (from MongoDB floodalerts)
+    // 1. Flood Alerts + Marked Flood Zones (from MongoDB floodalerts & affectedareas)
     if (type === 'alerts') {
-      title.textContent = 'Official District Flood Alerts & Warnings';
-      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading live alerts...</div>`;
+      title.textContent = 'Official District Flood Alerts & Marked Zones';
+      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading live Admin alerts & flood zones...</div>`;
       modal.classList.add('open');
 
       try {
-        const res = await fetch(`/api/admin/alerts?basin=${currentBasin}`);
-        if (res.ok) {
-          const json = await res.json();
-          const alerts = json.data || [];
-          if (alerts.length > 0) {
-            body.innerHTML = alerts.map(a => `
+        const [alertsRes, areasRes] = await Promise.all([
+          fetch(`/api/admin/alerts?basin=${currentBasin}`, { cache: 'no-store' }),
+          fetch(`/api/admin/areas?basin=${currentBasin}`, { cache: 'no-store' })
+        ]);
+        const alerts = alertsRes.ok ? ((await alertsRes.json()).data || []) : [];
+        const areas = areasRes.ok ? ((await areasRes.json()).data || []) : [];
+
+        if (alerts.length > 0 || areas.length > 0) {
+          body.innerHTML = `
+            ${alerts.length > 0 ? alerts.map(a => `
               <div style="background:${a.severity === 'Critical' || a.severity === 'High' ? '#fee2e2' : '#fef3c7'}; border-left:4px solid ${a.severity === 'Critical' || a.severity === 'High' ? '#dc2626' : '#f59e0b'}; padding:12px; border-radius:6px; margin-bottom:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
                   <strong style="color:${a.severity === 'Critical' || a.severity === 'High' ? '#b91c1c' : '#92400e'}; font-size:13px;">${a.title}</strong>
-                  <span style="font-size:10px; font-weight:800; background:#fff; padding:2px 8px; border-radius:12px; color:${a.severity === 'Critical' || a.severity === 'High' ? '#dc2626' : '#b45309'}; border:1px solid currentColor;">${a.severity.toUpperCase()}</span>
+                  <span style="font-size:10px; font-weight:800; background:#fff; padding:2px 8px; border-radius:12px; color:${a.severity === 'Critical' || a.severity === 'High' ? '#dc2626' : '#b45309'}; border:1px solid currentColor;">${(a.severity || 'HIGH').toUpperCase()}</span>
                 </div>
-                <div style="font-size:11px; color:#475569; margin:4px 0 2px;"><i class="fas fa-location-dot"></i> ${a.location || 'District Sector'}</div>
+                <div style="font-size:11px; color:#475569; margin:4px 0 3px;"><i class="fas fa-location-dot"></i> <strong>Area:</strong> ${a.location || 'District Sector'}${a.basin ? ` • ${a.basin}` : ''}</div>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; font-size:10.5px; color:#334155; background:rgba(255,255,255,0.65); padding:5px 8px; border-radius:5px; margin:4px 0;">
+                  ${a.category ? `<span><strong>Trigger:</strong> ${a.category}</span>` : ''}
+                  ${a.expectedRise ? `<span><strong>Water Rise:</strong> ${a.expectedRise}</span>` : ''}
+                  ${a.nearestShelter ? `<span><strong>Safe Shelter:</strong> ${a.nearestShelter}</span>` : ''}
+                </div>
                 <p style="margin:4px 0 0; font-size:12px; color:#1e293b; line-height:1.45;">${a.desc || a.description || 'Precautionary flood alert active.'}</p>
-                <div style="font-size:10px; color:#64748b; margin-top:6px;"><i class="far fa-clock"></i> Issued: ${a.timestamp ? new Date(a.timestamp).toLocaleString('en-IN') : 'Live Notice'}</div>
+                <div style="font-size:10px; color:#64748b; margin-top:6px;"><i class="far fa-clock"></i> ${a.validUntil || 'Active'} • Issued: ${a.timestamp ? new Date(a.timestamp).toLocaleString('en-IN') : 'Live Notice'}</div>
               </div>
-            `).join('');
-            return;
-          }
+            `).join('') : ''}
+            ${areas.length > 0 ? `
+              <h4 style="margin:12px 0 8px; font-size:12.5px; color:#072247;"><i class="fas fa-draw-polygon" style="color:#0284c7;"></i> Marked Flood Zones (${areas.length})</h4>
+              <div style="display:flex; flex-direction:column; gap:7px;">
+                ${areas.map(ar => `
+                  <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:9px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div>
+                      <strong style="font-size:12.5px; color:#072247;">${ar.name}</strong>
+                      <div style="font-size:11px; color:#64748b;">${ar.block || 'District Sector'} • ${(Number(ar.pop || 0)).toLocaleString()} Citizens • ${ar.notes || 'Monitored by GIS Command'}</div>
+                    </div>
+                    <span style="font-size:10px; font-weight:800; padding:2px 8px; border-radius:10px; background:${ar.severity === 'Critical' ? '#fee2e2' : '#fef3c7'}; color:${ar.severity === 'Critical' ? '#dc2626' : '#b45309'};">${ar.severity || 'Moderate'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          `;
+          return;
         }
       } catch (e) {}
 
@@ -455,14 +530,14 @@ export default function initHomePage() {
       return;
     }
 
-    // 2. Relief Camps (from MongoDB emergencyfacilities)
+    // 2. Relief Camps & Facilities (from MongoDB emergencyfacilities)
     if (type === 'camps') {
-      title.textContent = 'Designated Active Relief Camps & Shelters';
+      title.textContent = 'Designated Active Relief Camps, Hospitals & Shelters';
       body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading relief camps...</div>`;
       modal.classList.add('open');
 
       try {
-        const res = await fetch(`/api/admin/facilities?basin=${currentBasin}`);
+        const res = await fetch(`/api/admin/facilities?basin=${currentBasin}`, { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
           const list = json.data || [];
@@ -473,10 +548,10 @@ export default function initHomePage() {
                   <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                       <strong style="color:#072247; font-size:13px;">${f.name}</strong>
-                      <span style="font-size:10px; font-weight:800; background:#e0f2fe; color:#0284c7; padding:2px 8px; border-radius:10px;">${f.category || 'Shelter'}</span>
+                      <span style="font-size:10px; font-weight:800; background:#e0f2fe; color:#0284c7; padding:2px 8px; border-radius:10px;">${f.category || f.type || 'Shelter'}</span>
                     </div>
                     <div style="font-size:11.5px; color:#475569; margin:4px 0;">
-                      <i class="fas fa-location-dot" style="color:#0284c7;"></i> ${f.distance || f.location || 'District Center'}
+                      <i class="fas fa-location-dot" style="color:#0284c7;"></i> ${f.area ? f.area + ' • ' : ''}${f.distance || f.location || 'District Center'} • Capacity: <strong>${f.capacity || 'Active'}</strong>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:11px; color:#1e293b;">
                       <span><i class="fas fa-phone" style="color:#16a34a;"></i> Contact: <strong>${f.contact || '1077'}</strong></span>
@@ -503,9 +578,33 @@ export default function initHomePage() {
       return;
     }
 
-    // 3. Emergency Contacts
+    // 3. Emergency Contacts (Toll-Free + Live Admin Facility Contacts)
     if (type === 'contacts') {
-      title.textContent = 'District Emergency Helpline Directory (24×7)';
+      title.textContent = 'District Emergency Helpline & Facility Directory (24×7)';
+      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading directory...</div>`;
+      modal.classList.add('open');
+
+      let facilityContactsHtml = '';
+      try {
+        const res = await fetch(`/api/admin/facilities?basin=${currentBasin}`, { cache: 'no-store' });
+        if (res.ok) {
+          const list = ((await res.json()).data || []).filter(f => f.contact);
+          if (list.length > 0) {
+            facilityContactsHtml = `
+              <h4 style="margin:12px 0 6px; font-size:12px; color:#072247;"><i class="fas fa-hospital-user" style="color:#0284c7;"></i> Admin-Updated Emergency Desk Contacts</h4>
+              <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;">
+                ${list.map(f => `
+                  <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:11.5px; color:#072247;"><strong>${f.name}</strong> (${f.category || f.type || 'Facility'})</span>
+                    <a href="tel:${f.contact}" style="font-size:11.5px; font-weight:700; color:#15803d; text-decoration:none;"><i class="fas fa-phone"></i> ${f.contact}</a>
+                  </div>
+                `).join('')}
+              </div>
+            `;
+          }
+        }
+      } catch (e) {}
+
       body.innerHTML = `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
           <a href="tel:112" style="background:#f0fdf4; border:1px solid #bbf7d0; padding:12px; border-radius:8px; text-align:center; text-decoration:none; display:block;">
@@ -525,29 +624,48 @@ export default function initHomePage() {
             <span style="font-size:11.5px; color:#6b21a8; font-weight:700;">State Disaster Control Room</span>
           </a>
         </div>
+        ${facilityContactsHtml}
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; font-size:11.5px; color:#475569;">
           <i class="fas fa-info-circle" style="color:#0284c7;"></i> All calls to emergency helplines are toll-free and recorded 24×7 at the Integrated Command Center.
         </div>
       `;
-      modal.classList.add('open');
       return;
     }
 
-    // 4. Live Weather Telemetry (High-Resolution Open-Meteo)
+    // 4. Live Weather Telemetry (Open-Meteo + Admin Weather Advisory)
     if (type === 'weather') {
       title.textContent = 'District Meteorological & Rainfall Radar Telemetry';
       body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Fetching live meteorological radar...</div>`;
       modal.classList.add('open');
 
       try {
-        let w = window.__CITIZEN_WEATHER__;
-        if (!w || w.basinKey !== currentBasin) {
-          const res = await fetch(`/api/citizen/weather?basin=${currentBasin}`);
-          if (res.ok) w = await res.json();
-        }
+        const [wRes, adminWRes] = await Promise.all([
+          fetch(`/api/citizen/weather?basin=${currentBasin}`, { cache: 'no-store' }),
+          fetch('/api/admin/weather', { cache: 'no-store' })
+        ]);
+        const w = wRes.ok ? await wRes.json() : window.__CITIZEN_WEATHER__;
+        const adminW = adminWRes.ok ? ((await adminWRes.json()).data || {}) : {};
+        const hasAdminAdvisory = adminW && (adminW.advisory || adminW.rainfall || adminW.rain || adminW.humidity || adminW.temp || adminW.condition || adminW.forecast || adminW.notes);
 
         if (w) {
           body.innerHTML = `
+            ${hasAdminAdvisory ? `
+              <div style="background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                  <strong style="font-size:12px; color:#1e40af;"><i class="fas fa-tower-broadcast"></i> Official District Weather Bulletin (Admin)</strong>
+                  <span style="font-size:10px; font-weight:700; background:#dbeafe; color:#1e40af; padding:1px 7px; border-radius:10px;">${adminW.targetArea || 'All Basin Sectors'}</span>
+                </div>
+                <div style="font-size:11.5px; color:#1e293b; margin-top:4px; line-height:1.4;">
+                  ${adminW.advisory ? `<strong>Alert:</strong> ${adminW.advisory} • ` : ''}
+                  ${adminW.condition ? `<strong>Sky:</strong> ${adminW.condition} • ` : ''}
+                  ${(adminW.rainfall || adminW.rain) ? `<strong>24-Hr Rain:</strong> ${adminW.rainfall || adminW.rain} • ` : ''}
+                  ${adminW.temp ? `<strong>Temp/Rate:</strong> ${adminW.temp} • ` : ''}
+                  ${adminW.humidity ? `<strong>Wind/RH:</strong> ${adminW.humidity}` : ''}
+                </div>
+                ${adminW.forecast ? `<div style="font-size:11px; color:#0369a1; margin-top:4px;"><strong>Outlook:</strong> ${adminW.forecast}</div>` : ''}
+                ${adminW.notes ? `<p style="margin:4px 0 0; font-size:11.5px; color:#334155;">${adminW.notes}</p>` : ''}
+              </div>
+            ` : ''}
             <div style="background:${w.threatColor === '#dc2626' ? '#fee2e2' : w.threatColor === '#f97316' ? '#ffedd5' : '#f0f9ff'}; border-left:4px solid ${w.threatColor || '#0284c7'}; border-radius:8px; padding:12px 14px; margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <strong style="color:#072247; font-size:13px;"><i class="${w.weatherIcon || 'fas fa-cloud'}"></i> ${w.weatherCondition}</strong>
@@ -599,37 +717,49 @@ export default function initHomePage() {
       return;
     }
 
-    // 5. Approved AI Breaking News Bulletins
+    // 5. Approved AI Breaking News & Admin Emergency Bulletins
     if (type === 'news') {
-      title.textContent = 'District Emergency News & Press Bulletins';
-      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading published bulletins...</div>`;
+      title.textContent = 'District Emergency News & AI Press Bulletins';
+      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading live bulletins...</div>`;
       modal.classList.add('open');
 
       try {
-        const res = await fetch('/api/citizen/news');
-        if (res.ok) {
-          const json = await res.json();
-          const list = json.data || [];
-          if (list.length > 0) {
-            body.innerHTML = `
-              <div style="display:flex; flex-direction:column; gap:12px;">
-                ${list.map(n => `
-                  <div style="border-bottom:1px solid #e2e8f0; padding-bottom:12px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                      <span class="news-category-pill ${n.categoryClass || 'cat-river'}">${n.category}</span>
-                      <span style="font-size:10.5px; color:#64748b;"><i class="far fa-clock"></i> ${n.timestampFormatted || n.timestamp || 'Live'}</span>
-                    </div>
-                    <h4 style="margin:4px 0 6px; font-size:13.5px; color:#072247; font-weight:700;">${n.headline}</h4>
-                    <p style="margin:0; font-size:12px; color:#334155; line-height:1.5;">${n.summary || n.details}</p>
-                    <div style="margin-top:6px; font-size:10.5px; color:#0284c7; font-weight:600;">
-                      <i class="fas fa-shield-halved"></i> Authorized by: ${n.approvedBy || 'District Administration'} • Location: ${n.location || 'Assigned Sector'}
-                    </div>
+        const [newsRes, alertsRes] = await Promise.all([
+          fetch('/api/citizen/news', { cache: 'no-store' }),
+          fetch(`/api/admin/alerts?basin=${currentBasin}`, { cache: 'no-store' })
+        ]);
+        const list = newsRes.ok ? ((await newsRes.json()).data || []) : [];
+        const alerts = alertsRes.ok ? ((await alertsRes.json()).data || []) : [];
+
+        if (list.length > 0 || alerts.length > 0) {
+          body.innerHTML = `
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              ${list.map(n => `
+                <div style="border-bottom:1px solid #e2e8f0; padding-bottom:12px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <span class="news-category-pill ${n.categoryClass || 'cat-river'}">${n.category}</span>
+                    <span style="font-size:10.5px; color:#64748b;"><i class="far fa-clock"></i> ${n.timestampFormatted || n.timestamp || 'Live'}</span>
                   </div>
-                `).join('')}
-              </div>
-            `;
-            return;
-          }
+                  <h4 style="margin:4px 0 6px; font-size:13.5px; color:#072247; font-weight:700;">${n.headline}</h4>
+                  <p style="margin:0; font-size:12px; color:#334155; line-height:1.5;">${n.summary || n.details}</p>
+                  <div style="margin-top:6px; font-size:10.5px; color:#0284c7; font-weight:600;">
+                    <i class="fas fa-shield-halved"></i> Authorized by: ${n.approvedBy || 'District Administration'} • Location: ${n.location || 'Assigned Sector'}
+                  </div>
+                </div>
+              `).join('')}
+              ${alerts.map(a => `
+                <div style="background:#fef2f2; border-left:3px solid #dc2626; border-radius:6px; padding:10px 12px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                    <span style="font-size:10px; font-weight:800; color:#dc2626;">ADMIN ALERT • ${(a.severity || 'HIGH').toUpperCase()}</span>
+                    <span style="font-size:10px; color:#64748b;">${a.location || 'District Sector'}</span>
+                  </div>
+                  <strong style="font-size:12.5px; color:#7f1d1d;">${a.title}</strong>
+                  <p style="margin:3px 0 0; font-size:11.5px; color:#334155;">${a.desc || a.description || ''}</p>
+                </div>
+              `).join('')}
+            </div>
+          `;
+          return;
         }
       } catch (e) {}
 
@@ -645,30 +775,58 @@ export default function initHomePage() {
       return;
     }
 
-    // 6. Relief & Public Support
+    // 6. Relief & Public Support (Synced Live with Admin Areas, Camps & Dispatches)
     if (type === 'support') {
-      title.textContent = 'Relief Supplies & Public Support';
+      title.textContent = 'Live Relief Supplies & Public Support Status';
+      body.innerHTML = `<div style="text-align:center; padding:15px;"><i class="fas fa-spinner fa-spin" style="color:#0284c7;"></i> Loading live relief operations...</div>`;
+      modal.classList.add('open');
+
+      let stats = { reliefCamps: 0, reliefDispatched: 0, affectedPeople: 0, rescuedCitizens: 0 };
+      let camps = [];
+      let areas = [];
+      try {
+        const [stRes, facRes, arRes] = await Promise.all([
+          fetch(`/api/citizen/stats?basin=${currentBasin}`, { cache: 'no-store' }),
+          fetch(`/api/admin/facilities?basin=${currentBasin}`, { cache: 'no-store' }),
+          fetch(`/api/admin/areas?basin=${currentBasin}`, { cache: 'no-store' })
+        ]);
+        if (stRes.ok) stats = (await stRes.json()).data || stats;
+        if (facRes.ok) camps = (await facRes.json()).data || [];
+        if (arRes.ok) areas = (await arRes.json()).data || [];
+      } catch (e) {}
+
       body.innerHTML = `
         <div style="font-size:12px; color:#334155; line-height:1.55;">
+          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px;">
+            <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:8px; text-align:center;">
+              <strong style="font-size:16px; color:#0369a1; display:block;">${camps.length || stats.reliefCamps || 0}</strong>
+              <span style="font-size:10px; color:#475569; font-weight:700;">Active Camps / Centers</span>
+            </div>
+            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:8px; text-align:center;">
+              <strong style="font-size:16px; color:#15803d; display:block;">${stats.reliefDispatched || 0}</strong>
+              <span style="font-size:10px; color:#475569; font-weight:700;">Convoys Dispatched</span>
+            </div>
+            <div style="background:#fef3c7; border:1px solid #fde68a; border-radius:8px; padding:8px; text-align:center;">
+              <strong style="font-size:16px; color:#b45309; display:block;">${areas.length || 0}</strong>
+              <span style="font-size:10px; color:#475569; font-weight:700;">Zones Covered</span>
+            </div>
+          </div>
           <p style="margin-top:0;">
             All flood relief consignments are provided completely <strong>free of cost</strong> by the District Disaster Management Authority (DDMA).
           </p>
           <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:10px;">
             <strong style="color:#072247;">Emergency Supplies Dispatched to Affected Blocks:</strong>
             <ul style="margin:6px 0 0; padding-left:18px; font-size:11.5px; color:#475569;">
-              <li>Ready-to-Eat Emergency Food Ration Packs (10-Day Family Pack)</li>
-              <li>20L Sealed Potable Drinking Water Canisters & Halazone Purification Tablets</li>
-              <li>SOLAS-Certified High-Buoyancy Safety Life Jackets</li>
-              <li>First-Aid Emergency Trauma & Waterborne Disease Kits (ORS, Chlorine, Anti-Diarrheal)</li>
-              <li>Family Relief Tarpaulin Camp Shelters</li>
+              <li>Ready-to-Eat Emergency Food Ration Packs &amp; Clean Water Canisters</li>
+              <li>SOLAS-Certified High-Buoyancy Safety Life Jackets &amp; Rescue Boats</li>
+              <li>First-Aid Emergency Trauma Kits, ORS &amp; Family Relief Tarpaulins</li>
             </ul>
           </div>
           <p style="margin-bottom:0;">
-            If your community requires emergency boat assistance or airdropped food rations, call the 24×7 District Control Room at <strong>1077</strong> or report directly via the <strong>Report an Incident</strong> button.
+            Call 24×7 District Control Room at <strong>1077</strong> or submit a request via <strong>Report an Incident</strong>.
           </p>
         </div>
       `;
-      modal.classList.add('open');
       return;
     }
 
@@ -787,6 +945,15 @@ export default function initHomePage() {
     initScrollAnimations();
     checkNavAuthStatus();
     window.addEventListener('pageshow', checkNavAuthStatus);
+    window.addEventListener('focus', () => {
+      checkNavAuthStatus();
+      loadCitizenNews(getActiveBasin());
+      loadCitizenStats(getActiveBasin());
+    });
+    setInterval(() => {
+      loadCitizenNews(getActiveBasin());
+      loadCitizenStats(getActiveBasin());
+    }, 12000);
   });
 
   // Global window functions

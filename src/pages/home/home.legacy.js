@@ -91,6 +91,32 @@ export default function initHomePage() {
     loadAllCitizenData(basin);
   }
 
+  function detectCitizenLocation() {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          let detected = 'bk'; // Default Kosi, Bihar
+          if (lng > 90) detected = 'ab'; // Assam / Brahmaputra
+          else if (lat < 22 && lng > 84) detected = 'om'; // Odisha / Mahanadi
+          else if (lat < 19 && lng < 76) detected = 'mp'; // Maharashtra / Panchganga
+          else if (lat < 26 && lng > 83) detected = 'bg'; // Bihar / Ganga
+          
+          changeCitizenBasin(detected);
+          dismissCitizenBanner();
+          showToast(`📍 Geolocation resolved: Auto-selected ${detected.toUpperCase()} disaster basin!`);
+        },
+        () => {
+          confirmCitizenBasin();
+        },
+        { timeout: 5000 }
+      );
+    } else {
+      confirmCitizenBasin();
+    }
+  }
+
   function dismissCitizenBanner() {
     const banner = document.getElementById('citizenLocationBanner');
     if (banner) banner.style.display = 'none';
@@ -774,6 +800,7 @@ export default function initHomePage() {
     closeRolePortalModal: () => {},
     closeServiceModal,
     confirmCitizenBasin,
+    detectCitizenLocation,
     copyNumber,
     dismissCitizenBanner,
     handleIncidentSubmit,

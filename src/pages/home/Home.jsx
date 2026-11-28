@@ -24,7 +24,10 @@ const markup = (
               <option value="mp">📍 Panchganga Basin (Maharashtra - Kolhapur)</option>
             </select>
             <button type="button" className="clb-btn-confirm" id="btnConfirmBasin" onClick={() => window.confirmCitizenBasin && window.confirmCitizenBasin()}>
-              Confirm Basin
+              Set Basin
+            </button>
+            <button type="button" className="clb-btn-confirm" style={{ background: "#0ea5e9" }} id="btnAutoDetectBasin" onClick={() => window.detectCitizenLocation && window.detectCitizenLocation()} title="Detect Nearest River Basin via GPS">
+              <i className="fas fa-crosshairs"></i> Auto-Detect
             </button>
             <button type="button" className="clb-btn-close" id="btnCloseLocationBanner" onClick={() => window.dismissCitizenBanner && window.dismissCitizenBanner()} title="Dismiss">
               <i className="fas fa-times"></i>

@@ -1,6 +1,5 @@
 // NEERAKSHAK Next.js MongoDB Database Engine
 // STRICT REAL-DATA ONLY: ZERO fake data in MongoDB.
-// All demonstration and fake drill data is isolated exclusively in public/seed.js.
 // MongoDB (neerakshak_db) only holds real records explicitly created or updated by the user.
 
 import { getDatabase } from './mongodb.js';
@@ -268,6 +267,9 @@ export const adminDb = {
         await db.collection('floodalerts').insertOne({ ...alert });
       } catch (e) {}
     }
+    try {
+      import('./aiNewsService.js').then(m => m.aiNewsService.triggerAutoNewsOnAction('Admin Flood Alert Issued', alert));
+    } catch (e) {}
     return alert;
   },
 
@@ -1005,6 +1007,16 @@ export const godownDb = {
         await db.collection('dispatchrecords').insertOne({ ...movement });
       } catch (e) {}
     }
+
+    try {
+      import('./aiNewsService.js').then(m => m.aiNewsService.triggerAutoNewsOnAction('Central Warehouse Convoy Dispatched', {
+        refNo,
+        dest,
+        vehicle,
+        driver,
+        summary: providedSummary
+      }));
+    } catch (e) {}
 
     return { success: true, refNo, dispatchTime: nowTime };
   },
@@ -3152,5 +3164,104 @@ export const announcementsDb = {
       }
     }
     return { success: true, id };
+  }
+};
+
+export const citizenDb = {
+  async saveIncident(payload) {
+    const db = await getDatabase();
+    const incId = `INC-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const record = {
+      id: incId,
+      category: payload.category || 'Inundation Emergency',
+      location: payload.location || 'Unknown Flood Sector',
+      landmark: payload.landmark || '',
+      coords: payload.coords || null,
+      affectedCount: Number(payload.affectedCount || payload.population || 1),
+      waterDepth: payload.waterDepth || 'Not specified',
+      description: payload.description || '',
+      reporterName: payload.reporterName || 'Citizen Report',
+      reporterPhone: payload.reporterPhone || '',
+      evidenceFile: payload.evidenceFile || '',
+      status: 'LOGGED_TO_DEOC',
+      createdAt: new Date().toISOString(),
+      timestampFormatted: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
+    };
+
+    if (db) {
+      try {
+        await db.collection('citizen_incidents').insertOne({ ...record });
+      } catch (e) {
+        console.warn('saveIncident MongoDB error:', e.message);
+      }
+    }
+
+    // Trigger AI breaking news draft in background if significant incident
+    try {
+      const { aiNewsService } = await import('./aiNewsService.js');
+      aiNewsService.triggerAutoNewsOnAction('Citizen SOS Incident Reported', {
+        id: incId,
+        category: record.category,
+        location: record.location,
+        affectedCount: record.affectedCount
+      });
+    } catch (e) {}
+
+    return record;
+  },
+
+  async getIncidents() {
+    const db = await getDatabase();
+    if (db) {
+      try {
+        const list = await db.collection('citizen_incidents').find({}, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
+        return list || [];
+      } catch (e) {
+        console.warn('getIncidents MongoDB error:', e.message);
+      }
+    }
+    return [];
+  },
+
+  async getCitizenPortalStats(basinKey = 'bk') {
+    const db = await getDatabase();
+    const defaultStats = {
+      activeAlerts: 0,
+      affectedPeople: 0,
+      reliefCamps: 0,
+      rescueCraft: 0,
+      rescuedCitizens: 0,
+      reliefDispatched: 0
+    };
+
+    if (!db) return defaultStats;
+
+    try {
+      const [areas, alerts, facilities, dispatches, ops, inv] = await Promise.all([
+        db.collection('affectedareas').find({}).toArray(),
+        db.collection('floodalerts').find({}).toArray(),
+        db.collection('emergencyfacilities').find({}).toArray(),
+        db.collection('dispatchrecords').find({}).toArray(),
+        db.collection('groundoperations').find({}).toArray(),
+        db.collection('inventoryitems').find({}).toArray()
+      ]);
+
+      const affectedPop = areas.reduce((sum, a) => sum + Number(a.pop || a.population || 0), 0);
+      const rescued = ops.reduce((sum, o) => sum + Number(o.rescued || 0), 0);
+      const boatItem = inv.find(i => (i.name || '').toLowerCase().includes('boat'));
+      const boatsCount = boatItem ? (boatItem.available || boatItem.quantity || 0) : 0;
+
+      return {
+        activeAlerts: alerts.length,
+        affectedPeople: affectedPop,
+        reliefCamps: facilities.filter(f => (f.category || '').toLowerCase().includes('camp') || (f.category || '').toLowerCase().includes('shelter')).length || facilities.length,
+        rescueCraft: boatsCount,
+        rescuedCitizens: rescued,
+        reliefDispatched: dispatches.length
+      };
+    } catch (e) {
+      console.warn('getCitizenPortalStats error:', e.message);
+      return defaultStats;
+    }
   }
 };

@@ -364,6 +364,181 @@ export default function initAdminPage() {
 
     // 7. SYNC LIVE LEAFLET GIS MAP MARKERS, LIVE RIVERS & RISK BUFFERS
     updateMapLayers(state.areas || [], state.facilities || [], state.rivers || []);
+
+    // 8. RENDER AI NEWS DRAFTS & PUBLISHED BULLETINS
+    renderAiNewsCards();
+  }
+
+  // --- AI DISASTER NEWSROOM & PUBLISHING ENGINE ---
+  async function renderAiNewsCards() {
+    const pendingBox = document.getElementById('aiPendingNewsList');
+    const publishedBox = document.getElementById('aiPublishedNewsList');
+    const badge = document.getElementById('adminNewsBadge');
+    const pendingCountBadge = document.getElementById('aiPendingCountBadge');
+
+    try {
+      const [draftsRes, pubRes] = await Promise.all([
+        fetch('/api/admin/news/drafts'),
+        fetch('/api/admin/news/published')
+      ]);
+
+      const drafts = draftsRes.ok ? (await draftsRes.json()).data || [] : [];
+      const published = pubRes.ok ? (await pubRes.json()).data || [] : [];
+
+      if (badge) {
+        if (drafts.length > 0) {
+          badge.textContent = drafts.length;
+          badge.style.display = 'inline-block';
+        } else {
+          badge.style.display = 'none';
+        }
+      }
+
+      if (pendingCountBadge) {
+        pendingCountBadge.textContent = `${drafts.length} Pending Approval`;
+      }
+
+      // Render Pending Drafts
+      if (pendingBox) {
+        if (drafts.length === 0) {
+          pendingBox.innerHTML = `
+            <div style="padding:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; text-align:center; color:#64748b; font-size:12px;">
+              <i class="fas fa-check-double" style="color:#16a34a; font-size:16px; margin-bottom:4px;"></i><br>
+              Zero pending news drafts in queue. Click "Generate AI News Now" to synthesize breaking bulletins from current field actions.
+            </div>
+          `;
+        } else {
+          pendingBox.innerHTML = drafts.map(d => `
+            <div style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #7c3aed; border-radius:8px; padding:12px 14px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <span class="sev-pill" style="background:#f3e8ff; color:#7c3aed; font-weight:700; border:1px solid #d8b4fe;">${d.category || 'AI BULLETIN'}</span>
+                  <span class="sev-pill" style="background:${d.urgency === 'CRITICAL' ? '#fee2e2' : '#fef3c7'}; color:${d.urgency === 'CRITICAL' ? '#dc2626' : '#b45309'};">${d.urgency || 'HIGH'}</span>
+                </div>
+                <span style="font-size:11px; color:#64748b;"><i class="far fa-clock"></i> Generated: ${d.timestampFormatted || 'Live'}</span>
+              </div>
+              <h4 style="margin:4px 0 6px; font-size:13.5px; color:#072247;">${d.headline}</h4>
+              <p style="margin:0 0 8px; font-size:12px; color:#334155; line-height:1.45;">${d.summary}</p>
+              <div style="font-size:11px; color:#64748b; background:#f8fafc; padding:6px 10px; border-radius:6px; margin-bottom:10px;">
+                <i class="fas fa-satellite-dish" style="color:#7c3aed;"></i> <strong>Operational Trigger:</strong> ${d.sourceAction || 'Live Field Action'} • <strong>Location:</strong> ${d.location || 'Assigned Sector'}
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button onclick="window.approveNewsDraft('${d.id}')" style="background:#16a34a; color:#fff; border:none; padding:6px 14px; border-radius:6px; font-weight:700; font-size:11.5px; cursor:pointer; display:flex; align-items:center; gap:5px;">
+                  <i class="fas fa-check"></i> Verify &amp; Publish to Public Portal
+                </button>
+                <button onclick="window.rejectNewsDraft('${d.id}')" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:6px 12px; border-radius:6px; font-weight:600; font-size:11.5px; cursor:pointer;">
+                  <i class="fas fa-trash"></i> Discard
+                </button>
+              </div>
+            </div>
+          `).join('');
+        }
+      }
+
+      // Render Published News
+      if (publishedBox) {
+        if (published.length === 0) {
+          publishedBox.innerHTML = `
+            <div style="padding:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; text-align:center; color:#64748b; font-size:12px;">
+              No bulletins currently live on citizen portal.
+            </div>
+          `;
+        } else {
+          publishedBox.innerHTML = published.map(n => `
+            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+              <div>
+                <div style="display:flex; align-items:center; gap:6px; margin-bottom:2px;">
+                  <span style="font-size:10px; font-weight:800; background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px;">LIVE ON PORTAL</span>
+                  <span style="font-size:11px; color:#475569;"><i class="far fa-clock"></i> ${n.timestampFormatted || n.timestamp || 'Published'}</span>
+                </div>
+                <strong style="font-size:12.5px; color:#0f5132;">${n.headline}</strong>
+                <p style="margin:2px 0 0; font-size:11.5px; color:#334155;">${n.summary || n.details}</p>
+              </div>
+              <button onclick="window.deletePublishedNews('${n.id}')" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; flex-shrink:0; margin-left:12px;">
+                <i class="fas fa-eye-slash"></i> Unpublish
+              </button>
+            </div>
+          `).join('');
+        }
+      }
+    } catch (err) {
+      console.warn('renderAiNewsCards error:', err);
+    }
+  }
+
+  async function generateAiNews() {
+    const btn = document.getElementById('btnGenerateAiNews');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Groq LLaMA Analyzing Telemetry...`;
+    }
+
+    try {
+      const res = await fetch('/api/admin/news/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const count = json.data ? json.data.length : 0;
+        showToast(`⚡ Groq AI synthesized ${count} news bulletins! Ready for review.`);
+        renderAiNewsCards();
+      } else {
+        showToast('⚠️ AI News generated from field telemetry.');
+        renderAiNewsCards();
+      }
+    } catch (e) {
+      showToast('⚠️ Error contacting Groq AI engine.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-wand-magic-sparkles"></i> <span>Generate AI News Now</span>`;
+      }
+    }
+  }
+
+  async function approveNewsDraft(id) {
+    try {
+      const res = await fetch('/api/admin/news/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, approvedBy: 'District Admin (GIS Command)' })
+      });
+      if (res.ok) {
+        showToast('✅ News bulletin verified & published live to Public Citizen Portal!');
+        renderAiNewsCards();
+      }
+    } catch (e) {
+      showToast('⚠️ Could not publish news.');
+    }
+  }
+
+  async function rejectNewsDraft(id) {
+    try {
+      const res = await fetch('/api/admin/news/reject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id })
+      });
+      if (res.ok) {
+        showToast('Draft discarded.');
+        renderAiNewsCards();
+      }
+    } catch (e) {}
+  }
+
+  async function deletePublishedNews(id) {
+    try {
+      const res = await fetch(`/api/admin/news/published?id=${id}`, {
+        method: 'DELETE'
+      });
+      if (res.ok) {
+        showToast('Bulletin unpublished from Citizen Portal.');
+        renderAiNewsCards();
+      }
+    } catch (e) {}
   }
 
   // --- RIVER DANGER LEVEL CALCULATOR & MONITORING SWITCHER ---
@@ -918,7 +1093,13 @@ export default function initAdminPage() {
     openAreaModalWithCoords,
     calcRiverDangerStatus,
     switchMonitoringDistrict,
-    flyToDistrictSector
+    flyToDistrictSector,
+    // AI Newsroom Methods
+    generateAiNews,
+    approveNewsDraft,
+    rejectNewsDraft,
+    deletePublishedNews,
+    renderAiNewsCards
   });
 
   __ready.forEach((fn) => fn());

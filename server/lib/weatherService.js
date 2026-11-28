@@ -1,7 +1,7 @@
 // NEERAKSHAK High-Resolution Live Meteorological & Flood Weather Engine
 // Fetches real-time atmospheric, precipitation & radar telemetry via Open-Meteo High-Resolution API
 
-const BASIN_COORDINATES = {
+export const BASIN_COORDINATES = {
   'bk': { name: 'Kosi River Basin (Bihar - Saharsa/Supaul/Purnia)', lat: 26.12, lng: 86.60, state: 'Bihar', river: 'Kosi River' },
   'ab': { name: 'Brahmaputra River Basin (Assam - Kamrup/Guwahati)', lat: 26.17, lng: 91.68, state: 'Assam', river: 'Brahmaputra' },
   'bg': { name: 'Ganga & Son Basin (Bihar - Patna/Bhagalpur)', lat: 25.61, lng: 85.14, state: 'Bihar', river: 'Ganga River' },
@@ -9,7 +9,7 @@ const BASIN_COORDINATES = {
   'mp': { name: 'Panchganga Basin (Maharashtra - Kolhapur)', lat: 16.70, lng: 74.24, state: 'Maharashtra', river: 'Panchganga' }
 };
 
-const WMO_WEATHER_CODES = {
+export const WMO_WEATHER_CODES = {
   0: { label: 'Clear Sky', icon: 'fas fa-sun', severity: 'normal', color: '#16a34a' },
   1: { label: 'Mainly Clear', icon: 'fas fa-cloud-sun', severity: 'normal', color: '#16a34a' },
   2: { label: 'Partly Cloudy', icon: 'fas fa-cloud-sun', severity: 'normal', color: '#0284c7' },

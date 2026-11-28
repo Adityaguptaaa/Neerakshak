@@ -90,6 +90,10 @@ export const weatherService = {
           });
         }
 
+        const windDeg = Math.round(curr.wind_direction_10m ?? 180);
+        const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        const windCardinal = directions[Math.round(windDeg / 45) % 8];
+
         return {
           success: true,
           basinKey: key,
@@ -104,7 +108,8 @@ export const weatherService = {
           totalDailyRainfall: totalDayRain,
           pressure: Math.round(curr.surface_pressure ?? 1010),
           windSpeed: Math.round(curr.wind_speed_10m ?? 12),
-          windDirection: Math.round(curr.wind_direction_10m ?? 180),
+          windDirection: windDeg,
+          windDirectionText: windCardinal,
           weatherCondition: weatherInfo.label,
           weatherIcon: weatherInfo.icon,
           weatherColor: weatherInfo.color,

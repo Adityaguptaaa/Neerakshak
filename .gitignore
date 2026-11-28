@@ -3,3 +3,6 @@ dist
 .next
 server/.next
 server/node_modules
+.env
+.env.local
+

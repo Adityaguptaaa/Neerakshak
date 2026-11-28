@@ -549,6 +549,7 @@ function monitoringBackendPlugin() {
           res.setHeader('Content-Type', 'application/json');
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
           if (method === 'OPTIONS') {
             res.statusCode = 200;
@@ -658,6 +659,7 @@ function citizenBackendPlugin() {
           res.setHeader('Content-Type', 'application/json');
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
           if (method === 'OPTIONS') {
             res.statusCode = 200;

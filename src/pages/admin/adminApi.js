@@ -3,31 +3,18 @@
 
 const API_BASE = '/api/admin';
 
-// Default initial state matching Kamrup, Assam flood telemetry
+// Clean initial state
 function getDefaultSeed() {
-  const seed = (typeof window !== 'undefined' && window.NEERAKSHAK_SEED_DATA && window.NEERAKSHAK_SEED_DATA.admin) || {};
   return {
-    areas: Array.isArray(seed.areas) ? JSON.parse(JSON.stringify(seed.areas)) : [
-      { id: 'area-1', name: 'Palashbari Riverside Ward 2', block: 'Palashbari Circle', severity: 'Critical', pop: 4200, lat: 26.132, lng: 91.515, notes: 'Embankment seepage watch; low-lying homes evacuated to primary school camp.' },
-      { id: 'area-2', name: 'Chaygaon Lowland Belt', block: 'Chaygaon Circle', severity: 'High', pop: 3650, lat: 26.052, lng: 91.225, notes: 'Approach road under 2.5 ft water; relief distribution point operational.' },
-      { id: 'area-3', name: 'Goroimari Char Cluster', block: 'Goroimari Circle', severity: 'Moderate', pop: 2800, lat: 26.095, lng: 91.34, notes: 'Riverbank waterlogging watch; country boat transfer active at ghat.' },
-      { id: 'area-4', name: 'Boko Upland Sector', block: 'Boko Circle', severity: 'Normal', pop: 1780, lat: 25.98, lng: 91.24, notes: 'Drainage channels normal; monitoring rainfall runoff from foothills.' }
-    ],
-    rivers: Array.isArray(seed.rivers) ? JSON.parse(JSON.stringify(seed.rivers)) : [
+    areas: [],
+    rivers: [
       { id: 'riv-1', name: 'Brahmaputra River', current: 18.2, danger: 18.0, trend: 'Rising', barColor: '#dc2626', spark: 'M2 16 L12 13 L22 14 L32 8 L42 6 L52 3' },
       { id: 'riv-2', name: 'Kolong River', current: 14.6, danger: 15.0, trend: 'Rising', barColor: '#eab308', spark: 'M2 15 L12 14 L22 11 L32 10 L42 7 L52 5' },
       { id: 'riv-3', name: 'Kakang River', current: 12.8, danger: 14.5, trend: 'Steady', barColor: '#16a34a', spark: 'M2 12 L12 13 L22 10 L32 11 L42 9 L52 9' }
     ],
-    alerts: Array.isArray(seed.alerts) ? JSON.parse(JSON.stringify(seed.alerts)) : [
-      { id: 'alt-1', title: 'Flood risk increasing', location: 'Chaygaon, North Kamrup', severity: 'High', desc: 'River water rising near northern embankment; low-lying residents advised to move to relief shelters.' },
-      { id: 'alt-2', title: 'Water level rising', location: 'Palashbari, Kamrup', severity: 'Moderate', desc: 'Continuous upstream rainfall; waterlogging watch active across riverside wards.' }
-    ],
-    facilities: Array.isArray(seed.facilities) ? JSON.parse(JSON.stringify(seed.facilities)) : [
-      { id: 'fac-1', name: 'District Civil Emergency Hospital', category: 'Hospital', distance: '2.4 km • Kamrup Sadar', contact: '108' },
-      { id: 'fac-2', name: 'Palashbari Sadar Police Station', category: 'Police Station', distance: '1.8 km • Palashbari', contact: '112' },
-      { id: 'fac-3', name: 'Chaygaon Higher Secondary Relief Camp', category: 'Relief Camp', distance: '3.1 km • Chaygaon Circle', contact: '1077' }
-    ],
-    weather: seed.weather ? JSON.parse(JSON.stringify(seed.weather)) : {
+    alerts: [],
+    facilities: [],
+    weather: {
       rainfall: '142 mm / 24h',
       advisory: 'Orange Alert (Heavy Rain)',
       humidity: '94% Humidity • 18 km/h NW',

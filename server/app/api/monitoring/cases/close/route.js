@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { monitoringDb } from '@/server/lib/db.js';
+import { monitoringDb } from '@/lib/db.js';
 
 export async function POST(request) {
   try {

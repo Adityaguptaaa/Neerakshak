@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { groundDb } from '@/server/lib/db.js';
+import { groundDb } from '@/lib/db.js';
 
 export async function POST(request) {
   try {

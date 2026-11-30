@@ -2,14 +2,46 @@
 // Implements connection pooling and singleton caching optimized for Next.js App Router
 
 import { MongoClient } from 'mongodb';
+import fs from 'fs';
+import path from 'path';
+
+// Automatically load environment variables from .env / .env.local if not already populated
+if (!process.env.MONGODB_URI) {
+  try {
+    const candidates = [
+      path.resolve(process.cwd(), '.env.local'),
+      path.resolve(process.cwd(), '.env'),
+      path.resolve(process.cwd(), 'server', '.env.local'),
+      path.resolve(process.cwd(), 'server', '.env'),
+    ];
+    for (const file of candidates) {
+      if (fs.existsSync(file)) {
+        const raw = fs.readFileSync(file, 'utf8');
+        raw.split(/\r?\n/).forEach(line => {
+          const l = line.trim();
+          if (l && !l.startsWith('#') && l.includes('=')) {
+            const idx = l.indexOf('=');
+            const key = l.slice(0, idx).trim();
+            const val = l.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
+            if (!process.env[key]) {
+              process.env[key] = val;
+            }
+          }
+        });
+        if (process.env.MONGODB_URI) break;
+      }
+    }
+  } catch (e) {}
+}
 
 const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/neerakshak_db';
+const isAtlas = uri.includes('mongodb+srv://') || uri.includes('mongodb.net');
 
 const options = {
   maxPoolSize: 10,
   minPoolSize: 2,
-  serverSelectionTimeoutMS: 2500, // Quick fallback if local MongoDB is not running
-  connectTimeoutMS: 3000
+  serverSelectionTimeoutMS: isAtlas ? 15000 : 2500, // Cloud Atlas TLS handshake timeout
+  connectTimeoutMS: isAtlas ? 15000 : 3000
 };
 
 let client;

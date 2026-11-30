@@ -1,5 +1,19 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "rewrites": [
+        {
+          "source": "/(login|admin|authority|godown|ground-officer|monitoring|login\\.html|1index\\.html|index\\.html|2admin\\.html|3authority\\.html|4godown\\.html|5groundofficer\\.html|6monitoring\\.html)/?",
+          "destination": "/index.html"
+        }
+      ]
+    },
+    "server": {
+      "root": "server/"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

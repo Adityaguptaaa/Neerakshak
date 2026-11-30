@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { adminDb, authorityDb, godownDb } from './server/lib/db.js';
 
 function adminBackendPlugin() {
   return {
@@ -32,6 +31,7 @@ function adminBackendPlugin() {
             return;
           }
 
+          const { adminDb } = await import('./server/lib/db.js');
           const data = await adminDb.getState();
 
           // Full admin state
@@ -181,6 +181,7 @@ function authorityBackendPlugin() {
             return;
           }
 
+          const { authorityDb } = await import('./server/lib/db.js');
           const data = await authorityDb.getState();
 
           // Full state
@@ -307,6 +308,7 @@ function godownBackendPlugin() {
             return;
           }
 
+          const { godownDb } = await import('./server/lib/db.js');
           const data = await godownDb.getState();
 
           // Full state

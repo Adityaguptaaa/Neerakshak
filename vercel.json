@@ -5,7 +5,55 @@
       "root": ".",
       "rewrites": [
         {
-          "source": "/(login|admin|authority|godown|ground-officer|monitoring|login\\.html|1index\\.html|index\\.html|2admin\\.html|3authority\\.html|4godown\\.html|5groundofficer\\.html|6monitoring\\.html)/?",
+          "source": "/login",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/admin",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/authority",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/godown",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/ground-officer",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/monitoring",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/login.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/1index.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/2admin.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/3authority.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/4godown.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/5groundofficer.html",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/6monitoring.html",
           "destination": "/index.html"
         }
       ]

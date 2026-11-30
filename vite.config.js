@@ -9,7 +9,7 @@ function adminBackendPlugin() {
         if (req.url && req.url.startsWith('/api/admin')) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120);
+            const timeoutId = setTimeout(() => controller.abort(), 500);
             const check = await fetch('http://localhost:5000/api/admin', { method: 'OPTIONS', signal: controller.signal });
             clearTimeout(timeoutId);
             if (check.ok || check.status === 200) {
@@ -159,7 +159,7 @@ function authorityBackendPlugin() {
         if (req.url && req.url.startsWith('/api/authority')) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120);
+            const timeoutId = setTimeout(() => controller.abort(), 500);
             const check = await fetch('http://localhost:5000/api/authority', { method: 'OPTIONS', signal: controller.signal });
             clearTimeout(timeoutId);
             if (check.ok || check.status === 200) {
@@ -286,7 +286,7 @@ function godownBackendPlugin() {
         if (req.url && req.url.startsWith('/api/godown')) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120);
+            const timeoutId = setTimeout(() => controller.abort(), 500);
             const check = await fetch('http://localhost:5000/api/godown', { method: 'OPTIONS', signal: controller.signal });
             clearTimeout(timeoutId);
             if (check.ok || check.status === 200) {
@@ -427,7 +427,7 @@ function groundBackendPlugin() {
         if (req.url && (req.url.startsWith('/api/ground') || req.url.startsWith('/api/ground-officer'))) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120);
+            const timeoutId = setTimeout(() => controller.abort(), 500);
             const check = await fetch('http://localhost:5000/api/ground-officer', { method: 'OPTIONS', signal: controller.signal });
             clearTimeout(timeoutId);
             if (check.ok || check.status === 200) {
@@ -536,7 +536,7 @@ function monitoringBackendPlugin() {
         if (req.url && (req.url.startsWith('/api/monitoring') || req.url.startsWith('/api/announcements'))) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120);
+            const timeoutId = setTimeout(() => controller.abort(), 500);
             const check = await fetch('http://localhost:5000/api/monitoring', { method: 'OPTIONS', signal: controller.signal });
             clearTimeout(timeoutId);
             if (check.ok || check.status === 200) {

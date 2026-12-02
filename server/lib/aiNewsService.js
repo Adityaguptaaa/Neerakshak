@@ -1,77 +1,150 @@
 // NEERAKSHAK AI-Powered Disaster News & Public Bulletin Synthesis Engine
-// Powered by Groq LLM API (openai/gpt-oss-120b) + MongoDB Persistence
+// Powered by Groq Cloud LLM API (openai/gpt-oss-120b) + MongoDB Persistence
 
+import fs from 'fs';
+import path from 'path';
 import { getDatabase } from './mongodb.js';
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
-export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+export const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+
+// Shared in-memory resilient store so Draft -> Publish -> Citizen Portal stays synced even if DB reconnects
+if (!globalThis.__NEERAKSHAK_NEWS_STORE__) {
+  globalThis.__NEERAKSHAK_NEWS_STORE__ = {
+    drafts: [],
+    published: []
+  };
+}
+const newsStore = globalThis.__NEERAKSHAK_NEWS_STORE__;
+
+function getGroqApiKey() {
+  if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.startsWith('gsk_')) {
+    return process.env.GROQ_API_KEY.trim();
+  }
+  try {
+    const candidates = [
+      path.resolve(process.cwd(), '.env.local'),
+      path.resolve(process.cwd(), '.env'),
+      path.resolve(process.cwd(), '..', '.env.local'),
+      path.resolve(process.cwd(), '..', '.env')
+    ];
+    for (const file of candidates) {
+      if (fs.existsSync(file)) {
+        const raw = fs.readFileSync(file, 'utf8');
+        const match = raw.match(/^\s*GROQ_API_KEY\s*=\s*(.+)$/m);
+        if (match && match[1]) {
+          const val = match[1].trim().replace(/^["']|["']$/g, '');
+          if (val && val.startsWith('gsk_')) {
+            process.env.GROQ_API_KEY = val;
+            return val;
+          }
+        }
+      }
+    }
+  } catch (e) {}
+  return '';
+}
 
 export const aiNewsService = {
   getAvailableModels() {
     return [...GROQ_MODELS];
   },
+
   /**
    * Synthesize real-time breaking news bulletins using Groq AI
    * Analyzes live operational state across Admin, Authority, Godown, Ground, and Monitoring.
    */
   async generateNewsFromLiveState(operationalContext = null) {
+    const apiKey = getGroqApiKey();
+    if (!apiKey) {
+      throw new Error('GROQ_API_KEY is missing in environment (.env). Configure a valid Groq API key to generate AI news.');
+    }
+
     const db = await getDatabase();
     let contextData = operationalContext;
 
-    if (!contextData && db) {
+    if (!contextData) {
       try {
-        const [areas, alerts, dispatches, deliveries, ops, returns] = await Promise.all([
-          db.collection('affectedareas').find({}).toArray(),
-          db.collection('floodalerts').find({}).toArray(),
-          db.collection('dispatchrecords').find({}).toArray(),
-          db.collection('deliveryverifications').find({}).toArray(),
-          db.collection('groundoperations').find({}).toArray(),
-          db.collection('returnrecords').find({}).toArray()
-        ]);
+        if (db) {
+          const [areas, alerts, allocations, requests, dispatches, deliveries, ops, returns, incidents, rivers] = await Promise.all([
+            db.collection('affectedareas').find({}).toArray(),
+            db.collection('floodalerts').find({}).toArray(),
+            db.collection('resourceallocations').find({}).toArray(),
+            db.collection('resourcerequests').find({}).toArray(),
+            db.collection('dispatchrecords').find({}).toArray(),
+            db.collection('deliveryverifications').find({}).toArray(),
+            db.collection('groundoperations').find({}).toArray(),
+            db.collection('returnrecords').find({}).toArray(),
+            db.collection('citizen_incidents').find({}).sort({ createdAt: -1 }).limit(5).toArray(),
+            db.collection('rivers').find({}).toArray()
+          ]);
 
-        contextData = {
-          activeAreas: areas.map(a => `${a.name} (${a.block || ''}, Severity: ${a.severity}, Population: ${a.pop || a.population})`),
-          alerts: alerts.map(al => `${al.title} at ${al.location} (${al.severity}): ${al.desc || al.description}`),
-          dispatches: dispatches.slice(0, 5).map(d => `Convoy Gate-Pass ${d.gatePass} to ${d.assignedSector || d.areaName || 'Sector'} via ${d.vehicle} carrying ${JSON.stringify(d.supplies || d.loadedResources || {})}`),
-          deliveries: deliveries.slice(0, 5).map(dv => `Receipt verified at ${dv.areaName || dv.sector} with ${dv.shortage || 0} variance by Officer ${dv.officer || dv.groundOfficer}`),
-          rescues: ops.slice(0, 5).map(op => `${op.team || 'Rescue Unit'} active in ${op.sector || op.village}: ${op.rescued || 0} citizens evacuated, ${op.stranded || 0} stranded`),
-          returns: returns.slice(0, 3).map(r => `Equipment return logged for ${r.sector}: ${r.good || 0} good condition restocked`)
-        };
+          contextData = {
+            rivers: rivers.slice(0, 5).map(r => `${r.name}: ${r.current}m (Danger ${r.danger}m, Trend: ${r.trend || 'Monitored'})`),
+            activeAreas: areas.slice(0, 8).map(a => `${a.name} (${a.block || ''}, Severity: ${a.severity}, Population: ${a.pop || a.population || 0})`),
+            alerts: alerts.slice(0, 6).map(al => `${al.title} at ${al.location} (${al.severity}): ${al.desc || al.description || ''}`),
+            allocations: allocations.slice(0, 5).map(al => `Allocation ${al.id} to ${al.village}: ${al.summary} (${al.godownStatus})`),
+            requests: requests.slice(0, 4).map(rq => `Field request ${rq.id} from ${rq.village}: ${rq.items} (${rq.status})`),
+            dispatches: dispatches.slice(0, 5).map(d => `Convoy ${d.gatePass || d.id} to ${d.assignedSector || d.areaName || 'Sector'} via ${d.vehicle || 'Relief Truck'}`),
+            deliveries: deliveries.slice(0, 5).map(dv => `Delivery verified at ${dv.areaName || dv.sector} by ${dv.officer || dv.groundOfficer || 'Ground Officer'}`),
+            rescues: ops.slice(0, 5).map(op => `${op.team || 'NDRF Unit'} at ${op.sector || op.village}: ${op.rescued || 0} evacuated, ${op.stranded || 0} stranded`),
+            returns: returns.slice(0, 3).map(r => `Restock audit for ${r.sector}: ${r.good || 0} equipment units cleared`),
+            citizenIncidents: incidents.map(i => `${i.category} reported at ${i.location} (${i.waterDepth || 'Flooded'})`)
+          };
+        } else {
+          // Read from in-memory db cache if MongoDB isn't connected right now
+          const { adminDb, authorityDb, godownDb, groundDb } = await import('./db.js');
+          const [ad, au, gd, go] = await Promise.all([
+            adminDb.getState(),
+            authorityDb.getState(),
+            godownDb.getState(),
+            groundDb.getState()
+          ]);
+          contextData = {
+            rivers: (ad.rivers || []).slice(0, 5).map(r => `${r.name}: ${r.current}m (Danger ${r.danger}m)`),
+            activeAreas: (ad.areas || []).slice(0, 6).map(a => `${a.name} (${a.severity}, Pop ${a.pop || 0})`),
+            alerts: (ad.alerts || []).slice(0, 5).map(al => `${al.title} at ${al.location} (${al.severity})`),
+            allocations: (au.allocations || []).slice(0, 4).map(al => `${al.id} to ${al.village}: ${al.summary}`),
+            dispatches: (gd.dispatches || []).slice(0, 4).map(d => `${d.gatePass || d.id} to ${d.assignedSector || d.areaName}`),
+            rescues: (go.ops || []).slice(0, 4).map(op => `${op.team || 'Rescue'} at ${op.sector || op.village}`)
+          };
+        }
       } catch (err) {
-        console.warn('Could not collect live operational state for AI news:', err.message);
+        console.warn('Operational state collection notice:', err.message);
       }
     }
 
     const stateSummary = JSON.stringify(contextData || {
-      note: 'General flood monitoring active across Kosi and Brahmaputra river basins. Continuous CWC hydrological telemetry watch engaged.'
+      activeObservation: 'Live hydrology and DEOC monitoring active across Indian river basins.',
+      timestamp: new Date().toISOString()
     }, null, 2);
 
-    const prompt = `You are the Official Chief Disaster Communications Officer for NEERAKSHAK (Integrated Flood Management System).
-Based on the following REAL operational emergency response telemetry from the ground, warehouse, and administration, generate 2 to 4 high-impact, professional, journalist-grade flood news bulletins for citizens and authorities.
+    const prompt = `You are the Official Chief Disaster Communications Officer for NEERAKSHAK (India Flood Management Command).
+Analyze the LIVE operational telemetry below and synthesize 2 to 3 crisp, factual, real-time breaking news bulletins for citizens.
 
-LIVE OPERATIONAL TELEMETRY:
+LIVE TELEMETRY SNAPSHOT (${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST):
 ${stateSummary}
 
-STRICT INSTRUCTIONS:
-- You must output ONLY a valid JSON object matching this schema:
+OUTPUT STRICTLY AS VALID JSON:
 {
   "news": [
     {
-      "headline": "Crisp, authoritative breaking headline (max 12 words)",
-      "summary": "2 informative, journalistic sentences explaining the event, humanitarian impact, or government relief effort.",
+      "headline": "Concise breaking headline based on telemetry (max 11 words)",
+      "summary": "2 clear, factual sentences summarizing exact river levels, relief dispatches, alerts, or ground operations from the telemetry.",
       "category": "One of: RESCUE OPS | RELIEF DISPATCH | EMBANKMENT ALERT | RIVER WATCH | SHELTER & AID",
       "categoryClass": "One of: cat-rescue | cat-convoy | cat-alert | cat-river | cat-support",
       "urgency": "One of: CRITICAL | HIGH | MODERATE | INFO",
-      "location": "Sector / District name mentioned in the data",
-      "sourceAction": "Short summary of the operational trigger, e.g. NDRF Convoy Dispatched to Nirmali"
+      "location": "Exact sector / river / district from telemetry",
+      "sourceAction": "Exact operational action trigger from telemetry"
     }
   ]
 }
-- Do NOT fabricate non-existent foreign locations. Stick to Indian flood contexts (Kosi, Supaul, Saharsa, Purnia, Brahmaputra, Kamrup, etc.) present in the telemetry.
-- If operational telemetry is sparse, report on 24x7 CWC hydrological monitoring, emergency helpline readiness (1077 / 112), and active relief camp preparations.`;
+RULES:
+- Base EVERY bulletin strictly on the provided live telemetry (or live hydrological/flood readiness status if queues are empty).
+- Never invent foreign places or irrelevant stock boilerplate.`;
 
     let generatedNews = [];
-    let lastError = null;
+    let modelUsed = GROQ_MODELS[0];
+    let lastError = 'Unknown Groq API error';
 
     for (const model of GROQ_MODELS) {
       try {
@@ -79,15 +152,15 @@ STRICT INSTRUCTIONS:
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${GROQ_API_KEY}`
+            'Authorization': `Bearer ${apiKey}`
           },
           body: JSON.stringify({
             model,
             messages: [
-              { role: 'system', content: 'You are an emergency disaster information officer. Output valid JSON object with "news" array only.' },
+              { role: 'system', content: 'Output only a valid JSON object with a "news" array. Zero extra commentary.' },
               { role: 'user', content: prompt }
             ],
-            temperature: 0.35,
+            temperature: 0.3,
             response_format: { type: 'json_object' }
           })
         });
@@ -99,63 +172,46 @@ STRICT INSTRUCTIONS:
             const parsed = JSON.parse(content);
             if (Array.isArray(parsed.news) && parsed.news.length > 0) {
               generatedNews = parsed.news;
+              modelUsed = model;
               break;
             }
           }
         } else {
-          const errBody = await response.text();
-          console.warn(`Groq model ${model} failed (${response.status}):`, errBody);
+          lastError = `Groq HTTP ${response.status}: ${(await response.text()).slice(0, 180)}`;
+          console.warn(`Groq model ${model} failed:`, lastError);
         }
       } catch (err) {
-        lastError = err;
+        lastError = err.message;
         console.warn(`Groq API attempt failed with model ${model}:`, err.message);
       }
     }
 
-    // High quality deterministic fallback if external AI API is unreachable
     if (!generatedNews || generatedNews.length === 0) {
-      generatedNews = [
-        {
-          headline: 'District Disaster Management Authority Activates 24×7 Flood Command',
-          summary: 'District Emergency Operations Center (DEOC) has initiated continuous hydrological telemetry tracking across low-lying flood sectors. Multi-agency NDRF and SDRF rescue craft remain on active deployment standby.',
-          category: 'RIVER WATCH',
-          categoryClass: 'cat-river',
-          urgency: 'HIGH',
-          location: 'District Command HQ',
-          sourceAction: 'Automated DEOC System Protocol'
-        },
-        {
-          headline: 'Central Relief Godown Depots Stocked with Emergency Quotas',
-          summary: 'Emergency supplies including SOLAS buoyancy life jackets, purified drinking water canisters, and high-protein food rations have been verified at central distribution bays for priority dispatch.',
-          category: 'SHELTER & AID',
-          categoryClass: 'cat-support',
-          urgency: 'MODERATE',
-          location: 'Central Relief Godown',
-          sourceAction: 'Warehouse Logistics Audit'
-        }
-      ];
+      throw new Error(`Groq AI synthesis failed (${lastError}). Verify network & Groq API access.`);
     }
 
-    // Format and persist drafts into MongoDB
     const now = new Date();
     const formattedDrafts = generatedNews.map((item, index) => ({
       id: `DRAFT-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 6)}`,
-      headline: item.headline || 'Emergency Flood Update',
-      summary: item.summary || 'Disaster relief operations active under district administration coordination.',
+      headline: item.headline || 'Live Disaster Situation Update',
+      summary: item.summary || 'District flood monitoring and relief operations are active.',
       category: item.category || 'RIVER WATCH',
       categoryClass: item.categoryClass || 'cat-river',
       urgency: item.urgency || 'HIGH',
-      location: item.location || 'Flood Sector',
-      sourceAction: item.sourceAction || 'Live Field Telemetry',
+      location: item.location || 'Command Basin',
+      sourceAction: item.sourceAction || 'Groq Live Telemetry Analysis',
       status: 'pending_approval',
-      aiModel: 'Groq LLaMA (openai/gpt-oss-120b)',
+      aiModel: modelUsed,
       generatedAt: now.toISOString(),
       timestampFormatted: now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
     }));
 
+    // Always persist in shared memory store AND MongoDB
+    newsStore.drafts = [...formattedDrafts, ...newsStore.drafts.filter(d => d.status === 'pending_approval')].slice(0, 30);
+
     if (db) {
       try {
-        await db.collection('ai_news_drafts').insertMany(formattedDrafts);
+        await db.collection('ai_news_drafts').insertMany(formattedDrafts.map(d => ({ ...d })));
       } catch (e) {
         console.warn('Failed to persist AI news drafts to MongoDB:', e.message);
       }
@@ -170,70 +226,85 @@ STRICT INSTRUCTIONS:
       try {
         const query = status ? { status } : {};
         const drafts = await db.collection('ai_news_drafts').find(query, { projection: { _id: 0 } }).sort({ generatedAt: -1 }).toArray();
-        return drafts || [];
+        if (drafts && drafts.length > 0) {
+          newsStore.drafts = drafts;
+          return drafts;
+        }
       } catch (e) {
         console.warn('getDrafts error:', e.message);
       }
     }
-    return [];
+    return status ? newsStore.drafts.filter(d => d.status === status) : [...newsStore.drafts];
   },
 
   async approveDraft(draftId, approvedBy = 'District Admin (GIS Command)') {
     const db = await getDatabase();
-    if (!db) return null;
+    let draft = null;
 
-    try {
-      const draft = await db.collection('ai_news_drafts').findOne({ id: draftId });
-      if (!draft) return null;
-
-      const now = new Date();
-      const publishedItem = {
-        id: `NEWS-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        draftId: draft.id,
-        headline: draft.headline,
-        summary: draft.summary,
-        details: draft.summary,
-        category: draft.category,
-        categoryClass: draft.categoryClass,
-        urgency: draft.urgency,
-        location: draft.location,
-        image: '/Gemini_Generated_Image_q9w16bq9w16bq9w1.png',
-        approvedBy,
-        publishedAt: now.toISOString(),
-        timestamp: 'Just now',
-        timestampFormatted: now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
-        status: 'published'
-      };
-
-      // Save to citizen_news collection
-      await db.collection('citizen_news').insertOne({ ...publishedItem });
-
-      // Mark draft as approved
-      await db.collection('ai_news_drafts').updateOne(
-        { id: draftId },
-        { $set: { status: 'published', approvedAt: now.toISOString(), approvedBy } }
-      );
-
-      return publishedItem;
-    } catch (e) {
-      console.warn('approveDraft error:', e.message);
-      return null;
+    if (db) {
+      try {
+        draft = await db.collection('ai_news_drafts').findOne({ id: draftId }, { projection: { _id: 0 } });
+      } catch (e) {}
     }
+
+    if (!draft) {
+      draft = newsStore.drafts.find(d => d.id === draftId);
+    }
+    if (!draft) return null;
+
+    const now = new Date();
+    const publishedItem = {
+      id: `NEWS-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      draftId: draft.id,
+      headline: draft.headline,
+      summary: draft.summary,
+      details: draft.summary,
+      category: draft.category,
+      categoryClass: draft.categoryClass,
+      urgency: draft.urgency,
+      location: draft.location,
+      image: '/Gemini_Generated_Image_q9w16bq9w16bq9w1.png',
+      approvedBy,
+      aiModel: draft.aiModel || 'openai/gpt-oss-120b',
+      publishedAt: now.toISOString(),
+      timestamp: 'Just now',
+      timestampFormatted: now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
+      status: 'published'
+    };
+
+    // Update memory store immediately
+    newsStore.drafts = newsStore.drafts.filter(d => d.id !== draftId);
+    newsStore.published.unshift(publishedItem);
+
+    if (db) {
+      try {
+        await db.collection('citizen_news').insertOne({ ...publishedItem });
+        await db.collection('ai_news_drafts').updateOne(
+          { id: draftId },
+          { $set: { status: 'published', approvedAt: now.toISOString(), approvedBy } }
+        );
+      } catch (e) {
+        console.warn('approveDraft DB sync error:', e.message);
+      }
+    }
+
+    return publishedItem;
   },
 
   async rejectDraft(draftId) {
+    newsStore.drafts = newsStore.drafts.filter(d => d.id !== draftId);
     const db = await getDatabase();
-    if (!db) return false;
-    try {
-      await db.collection('ai_news_drafts').deleteOne({ id: draftId });
-      return true;
-    } catch (e) {
-      console.warn('rejectDraft error:', e.message);
-      return false;
+    if (db) {
+      try {
+        await db.collection('ai_news_drafts').deleteOne({ id: draftId });
+      } catch (e) {
+        console.warn('rejectDraft error:', e.message);
+      }
     }
+    return true;
   },
 
-  async getPublishedNews(limit = 10) {
+  async getPublishedNews(limit = 20) {
     const db = await getDatabase();
     if (db) {
       try {
@@ -242,31 +313,34 @@ STRICT INSTRUCTIONS:
           .sort({ publishedAt: -1 })
           .limit(limit)
           .toArray();
-        if (news && news.length > 0) return news;
+        if (news && news.length > 0) {
+          newsStore.published = news;
+          return news;
+        }
       } catch (e) {
         console.warn('getPublishedNews error:', e.message);
       }
     }
-    return [];
+    return newsStore.published.slice(0, limit);
   },
 
   async deletePublishedNews(newsId) {
+    newsStore.published = newsStore.published.filter(n => n.id !== newsId);
     const db = await getDatabase();
-    if (!db) return false;
-    try {
-      await db.collection('citizen_news').deleteOne({ id: newsId });
-      return true;
-    } catch (e) {
-      console.warn('deletePublishedNews error:', e.message);
-      return false;
+    if (db) {
+      try {
+        await db.collection('citizen_news').deleteOne({ id: newsId });
+      } catch (e) {
+        console.warn('deletePublishedNews error:', e.message);
+      }
     }
+    return true;
   },
 
   /**
    * Background trigger called when operational actions occur
    */
   triggerAutoNewsOnAction(actionName, details) {
-    // Run asynchronously without blocking caller
     setTimeout(async () => {
       try {
         await this.generateNewsFromLiveState({
@@ -274,7 +348,7 @@ STRICT INSTRUCTIONS:
           actionDetails: details
         });
       } catch (e) {
-        console.warn('Background auto-news generation failed:', e.message);
+        console.warn('Background auto-news generation skipped:', e.message);
       }
     }, 100);
   }

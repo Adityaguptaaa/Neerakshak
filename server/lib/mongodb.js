@@ -51,9 +51,11 @@ function initMongoClient() {
   if (!global._mongoClientPromise) {
     client = new MongoClient(uri, options);
     global._mongoClientPromise = client.connect().then(c => {
+      global._mongoLastFailureAt = 0;
       console.log('✅ [NEERAKSHAK Backend] MongoDB Connected Successfully to:', uri.split('@').pop().split('?')[0]);
       return c;
     }).catch(err => {
+      global._mongoLastFailureAt = Date.now();
       console.warn('⚠️ [NEERAKSHAK Backend] Notice: MongoDB connection pending or failed (' + err.message + '). Operating in resilient auto-sync memory mode.');
       return null;
     });
@@ -69,10 +71,12 @@ export async function getDatabase(dbName = 'neerakshak_db') {
   try {
     let c = await clientPromise;
     if (!c) {
-      // If previous attempt failed (e.g. during build or cold boot), retry connecting
-      global._mongoClientPromise = null;
-      clientPromise = initMongoClient();
-      c = await clientPromise;
+      const elapsed = Date.now() - (global._mongoLastFailureAt || 0);
+      if (elapsed > 15000) {
+        global._mongoClientPromise = null;
+        clientPromise = initMongoClient();
+        c = await clientPromise;
+      }
     }
     if (c) {
       return c.db(dbName);

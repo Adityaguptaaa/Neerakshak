@@ -46,6 +46,14 @@ export default function initAuthorityPage() {
   window.authorityState = state;
   let isDrillMode = true;
   let selectedVillageId = state.villages && state.villages.length ? state.villages[0].id : null;
+  let isAssessmentPanelOpen = true;
+  let isTransmittingAllocation = false;
+
+  function closeAssessmentPanel() {
+    isAssessmentPanelOpen = false;
+    selectedVillageId = null;
+    renderAllAuthorityViews();
+  }
 
   function toggleDataMode() {
     isDrillMode = !isDrillMode;
@@ -118,6 +126,7 @@ export default function initAuthorityPage() {
 
   function selectVillageForAssessment(villageId, openDetailsTab = false) {
     selectedVillageId = villageId;
+    isAssessmentPanelOpen = true;
     renderAllAuthorityViews();
 
     const v = (state.villages || []).find(item => item.id === villageId || item.name === villageId);
@@ -308,12 +317,16 @@ export default function initAuthorityPage() {
       }
 
       // 3. Integrated Area Details & Resource Assessment Calculator (4th Image - Assess View)
-      const selectedV = sortedVillages.find(v => v.id === selectedVillageId) || sortedVillages[0];
+      const selectedV = isAssessmentPanelOpen
+        ? (sortedVillages.find(v => v.id === selectedVillageId) || sortedVillages[0])
+        : null;
       const areaBox = document.getElementById('areaDetailsPanel');
       if (areaBox) {
-        if (!selectedV) {
-          areaBox.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted);">Select or tap any affected village on the Flood Map to calculate and allocate required emergency supplies.</div>`;
+        if (!isAssessmentPanelOpen || !selectedV) {
+          areaBox.style.display = 'none';
+          areaBox.innerHTML = '';
         } else {
+          areaBox.style.display = '';
           const b = (selectedV.assessedNeed && selectedV.assessedNeed.boats) !== undefined ? selectedV.assessedNeed.boats : 2;
           const j = (selectedV.assessedNeed && selectedV.assessedNeed.jackets) !== undefined ? selectedV.assessedNeed.jackets : 30;
           const f = (selectedV.assessedNeed && selectedV.assessedNeed.food) !== undefined ? selectedV.assessedNeed.food : 300;
@@ -333,6 +346,7 @@ export default function initAuthorityPage() {
               <div style="display:flex; gap:6px; align-items:center;">
                 ${isAboveDanger ? `<span class="status-pill st-critical" style="font-size:10.5px; padding:3px 9px;"><i class="fas fa-triangle-exclamation"></i> ABOVE DANGER MARK</span>` : ''}
                 <span class="status-pill ${getSevPill(selectedV.severity)}">${selectedV.severity} Severity</span>
+                <button type="button" onclick="window.closeAssessmentPanel()" title="Close Assessment Panel" style="border:1px solid #cbd5e1; background:#f8fafc; color:#475569; width:26px; height:26px; border-radius:6px; cursor:pointer; display:inline-grid; place-items:center; font-size:12px;"><i class="fas fa-xmark"></i></button>
               </div>
             </div>
 
@@ -413,7 +427,7 @@ export default function initAuthorityPage() {
                   <i class="fas fa-paper-plane"></i>
                   ${existingAlloc ? `Allocation order <strong>${existingAlloc.id}</strong> active at Godown Manager. Any adjustments sync in real time.` : `Allocation order will immediately dispatch to Godown Manager & generate live tracking dossier.`}
                 </span>
-                <button type="button" class="btn-card-action approve" style="padding:9px 18px; font-size:12.5px;" onclick="window.confirmAssessedAllocation('${selectedV.name.replace(/'/g, "\\'")}')">
+                <button type="button" id="btnConfirmAssessedAlloc" class="btn-card-action approve" style="padding:9px 18px; font-size:12.5px;" onclick="window.confirmAssessedAllocation('${selectedV.name.replace(/'/g, "\\'")}')">
                   <i class="fas fa-paper-plane"></i> ${existingAlloc ? `Update & Transmit Allocation (${existingAlloc.id})` : `Approve & Send Allocation to Godown Manager`}
                 </button>
               </div>
@@ -819,42 +833,61 @@ export default function initAuthorityPage() {
   }
 
   async function confirmAssessedAllocation(villageName) {
-    const b = Number(document.getElementById('assessBoats')?.value || 2);
-    const j = Number(document.getElementById('assessJackets')?.value || 30);
-    const f = Number(document.getElementById('assessFood')?.value || 300);
-    const m = Number(document.getElementById('assessMeds')?.value || 50);
-    const summary = `${b} Boats, ${j} Jackets, ${f} Food, ${m} Meds`;
+    if (isTransmittingAllocation) return;
+    isTransmittingAllocation = true;
 
-    const leadAgency = document.getElementById('assessLeadAgency')?.value || 'NDRF (1st Bn)';
-    const leadOfficerName = document.getElementById('assessLeadOfficer')?.value?.trim() || 'Inspector Rajesh Kalita';
-    const leadOfficerId = document.getElementById('assessLeadId')?.value?.trim() || 'NDRF-1BN-842';
-    const leadOfficerContact = document.getElementById('assessLeadContact')?.value?.trim() || '+91 94350-12345';
-
-    const vClean = String(villageName || '').trim().toLowerCase();
-    const vObj = (state.villages || []).find(v => v.name && v.name.trim().toLowerCase() === vClean);
-    if (vObj) {
-      vObj.assessedNeed = { boats: b, jackets: j, food: f, meds: m };
+    const submitBtn = document.getElementById('btnConfirmAssessedAlloc');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.style.opacity = '0.65';
+      submitBtn.style.pointerEvents = 'none';
+      submitBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Transmitting to Godown...`;
     }
 
-    const existing = (state.allocations || []).find(a => a.village && a.village.trim().toLowerCase() === vClean);
+    try {
+      const b = Number(document.getElementById('assessBoats')?.value || 2);
+      const j = Number(document.getElementById('assessJackets')?.value || 30);
+      const f = Number(document.getElementById('assessFood')?.value || 300);
+      const m = Number(document.getElementById('assessMeds')?.value || 50);
+      const summary = `${b} Boats, ${j} Jackets, ${f} Food, ${m} Meds`;
 
-    showToast(`Forwarding assessed allocation with escort officer to Godown Manager...`);
-    await allocateDirectResourcesApi(villageName, summary, {
-      leadAgency,
-      leadOfficerName,
-      leadOfficerId,
-      leadOfficerContact
-    });
+      const leadAgency = document.getElementById('assessLeadAgency')?.value || 'NDRF (1st Bn)';
+      const leadOfficerName = document.getElementById('assessLeadOfficer')?.value?.trim() || 'Inspector Rajesh Kalita';
+      const leadOfficerId = document.getElementById('assessLeadId')?.value?.trim() || 'NDRF-1BN-842';
+      const leadOfficerContact = document.getElementById('assessLeadContact')?.value?.trim() || '+91 94350-12345';
 
-    // Re-sync local state from API cache
-    state = getCurrentAuthorityState();
-    window.authorityState = state;
-    renderAllAuthorityViews();
+      const vClean = String(villageName || '').trim().toLowerCase();
+      const vObj = (state.villages || []).find(v => v.name && v.name.trim().toLowerCase() === vClean);
+      if (vObj) {
+        vObj.assessedNeed = { boats: b, jackets: j, food: f, meds: m };
+      }
 
-    if (existing) {
-      showToast(`Allocation ${existing.id} updated! Officer ${leadOfficerName} (${leadAgency}) logged in NDRF/SDRF tab.`);
-    } else {
-      showToast(`Allocation for ${villageName} sent to Godown! Logged in NDRF/SDRF tab.`);
+      const existing = (state.allocations || []).find(a => a.village && a.village.trim().toLowerCase() === vClean);
+
+      showToast(`Forwarding assessed allocation with escort officer to Godown Manager...`);
+      await allocateDirectResourcesApi(villageName, summary, {
+        leadAgency,
+        leadOfficerName,
+        leadOfficerId,
+        leadOfficerContact
+      });
+
+      // Close assessment panel immediately after successful single transmission
+      isAssessmentPanelOpen = false;
+      selectedVillageId = null;
+
+      // Re-sync local state from API cache & update views cleanly
+      state = getCurrentAuthorityState();
+      window.authorityState = state;
+      renderAllAuthorityViews();
+
+      if (existing) {
+        showToast(`Allocation ${existing.id} updated! Officer ${leadOfficerName} (${leadAgency}) synced in Tracking.`);
+      } else {
+        showToast(`Allocation for ${villageName} sent to Godown! Single record logged in Tracking.`);
+      }
+    } finally {
+      isTransmittingAllocation = false;
     }
   }
 
@@ -1104,6 +1137,7 @@ export default function initAuthorityPage() {
 
   // Assign global window handles for onclick events
   Object.assign(window, {
+    closeAssessmentPanel,
     closeModal,
     confirmAssessedAllocation,
     confirmRequestDecision,

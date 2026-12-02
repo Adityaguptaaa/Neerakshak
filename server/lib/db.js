@@ -92,11 +92,12 @@ export const adminDb = {
     const db = await getDatabase();
     if (db) {
       try {
-        const [areas, rivers, alerts, facilities] = await Promise.all([
+        const [areas, rivers, alerts, facilities, weatherDoc] = await Promise.all([
           db.collection('affectedareas').find({}, { projection: { _id: 0 } }).toArray(),
           db.collection('rivers').find({}, { projection: { _id: 0 } }).toArray(),
           db.collection('floodalerts').find({}, { projection: { _id: 0 } }).toArray(),
           db.collection('emergencyfacilities').find({}, { projection: { _id: 0 } }).toArray(),
+          db.collection('weatherstatus').findOne({ key: 'current' }, { projection: { _id: 0 } }),
         ]);
 
         // Check active requests and allocations with District Authority
@@ -136,7 +137,7 @@ export const adminDb = {
           rivers: rivers || [],
           alerts: alerts || [],
           facilities: facilities || [],
-          weather: cache.admin.weather || {}
+          weather: weatherDoc || cache.admin.weather || {}
         };
       } catch (e) {
         console.warn('adminDb.getState fetch notice:', e.message);
@@ -255,6 +256,11 @@ export const adminDb = {
       title: alertData.title || 'Flood Warning',
       location: alertData.location || 'Assigned District',
       severity: alertData.severity || 'Moderate',
+      category: alertData.category || 'Flood Warning',
+      basin: alertData.basin || '',
+      expectedRise: alertData.expectedRise || '',
+      nearestShelter: alertData.nearestShelter || '',
+      validUntil: alertData.validUntil || 'Next 24 Hours • Helpline: 1077 / 112',
       desc: alertData.desc || '',
       timestamp: new Date().toISOString()
     };
@@ -314,6 +320,30 @@ export const adminDb = {
     return facility;
   },
 
+  async deleteFacility(idOrName) {
+    if (cache.admin.facilities) {
+      cache.admin.facilities = cache.admin.facilities.filter(f => f.id !== idOrName && f.name !== idOrName);
+    }
+    const db = await getDatabase();
+    if (db) {
+      try {
+        await db.collection('emergencyfacilities').deleteOne({ $or: [{ id: idOrName }, { name: idOrName }] });
+      } catch (e) {}
+    }
+    return true;
+  },
+
+  async saveWeather(weatherData) {
+    cache.admin.weather = { ...(cache.admin.weather || {}), ...weatherData, updatedAt: new Date().toISOString() };
+    const db = await getDatabase();
+    if (db) {
+      try {
+        await db.collection('weatherstatus').updateOne({ key: 'current' }, { $set: { key: 'current', ...cache.admin.weather } }, { upsert: true });
+      } catch (e) {}
+    }
+    return cache.admin.weather;
+  },
+
   async updateRiver(riverData) {
     const river = {
       id: riverData.id,
@@ -358,10 +388,20 @@ export const authorityDb = {
           db.collection('authority_operations').find({}, { projection: { _id: 0 } }).toArray(),
           db.collection('auditlogs').find({}, { projection: { _id: 0 } }).toArray(),
         ]);
+        const uniqueAllocs = [];
+        const seenVillageKeys = new Set();
+        for (const a of (allocations || [])) {
+          const vName = String(a.village || a.destination || '').trim().toLowerCase();
+          if (a.isClosed || a.caseClosed || a.status === 'Operation Closed & Restocked' || closedSet.has(vName)) continue;
+          const dedupKey = vName || String(a.id || '');
+          if (dedupKey && seenVillageKeys.has(dedupKey)) continue;
+          if (dedupKey) seenVillageKeys.add(dedupKey);
+          uniqueAllocs.push(a);
+        }
         cache.authority = {
           villages: [],
           requests: (requests || []).filter(r => !r.isClosed && r.status !== 'Case Closed & Archived' && !closedSet.has(String(r.village || r.targetLocation || '').trim().toLowerCase())),
-          allocations: (allocations || []).filter(a => !a.isClosed && !a.caseClosed && a.status !== 'Operation Closed & Restocked' && !closedSet.has(String(a.village || a.destination || '').trim().toLowerCase())),
+          allocations: uniqueAllocs,
           coordinations: (coordinations || []).filter(c => !closedSet.has(String(c.operationLocation || c.sector || '').trim().toLowerCase())),
           operations: operations || [],
           logs: logs || []
@@ -399,12 +439,37 @@ export const authorityDb = {
 
   async saveAllocation(allocData) {
     if (!cache.authority.allocations) cache.authority.allocations = [];
-    const destClean = String(allocData.village || allocData.destination || '').trim().toLowerCase();
+    const destRaw = String(allocData.village || allocData.destination || '').trim();
+    const destClean = destRaw.toLowerCase();
 
-    let existing = cache.authority.allocations.find(a => 
-      (a.village && a.village.trim().toLowerCase() === destClean) ||
-      (a.id && a.id === allocData.id)
+    let existing = cache.authority.allocations.find(a =>
+      !a.isClosed && !a.caseClosed && (
+        (destClean && a.village && a.village.trim().toLowerCase() === destClean) ||
+        (allocData.id && a.id === allocData.id)
+      )
     );
+
+    const db = await getDatabase();
+    if (!existing && db && (destRaw || allocData.id)) {
+      try {
+        const escaped = destRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const dbExisting = await db.collection('resourceallocations').findOne(
+          {
+            isClosed: { $ne: true },
+            caseClosed: { $ne: true },
+            $or: [
+              ...(destRaw ? [{ village: { $regex: `^${escaped}$`, $options: 'i' } }] : []),
+              ...(allocData.id ? [{ id: allocData.id }] : [])
+            ]
+          },
+          { projection: { _id: 0 } }
+        );
+        if (dbExisting) {
+          existing = dbExisting;
+          cache.authority.allocations.unshift(existing);
+        }
+      } catch (e) {}
+    }
 
     if (existing) {
       // Merge counts if provided from extra requisition
@@ -444,7 +509,6 @@ export const authorityDb = {
         detail: `Emergency supplies updated by District Authority to: ${existing.summary}. Designated Escort: ${existing.leadAgency || 'NDRF'} ${existing.leadOfficerName || 'Lead Officer'} (${existing.leadOfficerId || 'ID'}).`
       });
 
-      const db = await getDatabase();
       if (db) {
         try {
           await db.collection('resourceallocations').updateOne({ id: existing.id }, { $set: existing }, { upsert: true });
@@ -517,7 +581,6 @@ export const authorityDb = {
       cache.authority.coordinations.unshift(coordRec);
     }
 
-    const db = await getDatabase();
     if (db) {
       try {
         await Promise.all([
@@ -3188,6 +3251,10 @@ export const citizenDb = {
       timestampFormatted: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
     };
 
+    if (!cache.citizenIncidents) cache.citizenIncidents = [];
+    cache.citizenIncidents.unshift(record);
+    if (cache.citizenIncidents.length > 50) cache.citizenIncidents.length = 50;
+
     if (db) {
       try {
         await db.collection('citizen_incidents').insertOne({ ...record });
@@ -3215,12 +3282,29 @@ export const citizenDb = {
     if (db) {
       try {
         const list = await db.collection('citizen_incidents').find({}, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
-        return list || [];
+        if (list && list.length > 0) {
+          cache.citizenIncidents = list;
+          return list;
+        }
       } catch (e) {
         console.warn('getIncidents MongoDB error:', e.message);
       }
     }
-    return [];
+    return cache.citizenIncidents || [];
+  },
+
+  async acknowledgeIncident(id, status = 'ACKNOWLEDGED_BY_ADMIN') {
+    if (cache.citizenIncidents) {
+      const found = cache.citizenIncidents.find(i => i.id === id);
+      if (found) found.status = status;
+    }
+    const db = await getDatabase();
+    if (db) {
+      try {
+        await db.collection('citizen_incidents').updateOne({ id }, { $set: { status } });
+      } catch (e) {}
+    }
+    return { id, status };
   },
 
   async getCitizenPortalStats(basinKey = 'bk') {

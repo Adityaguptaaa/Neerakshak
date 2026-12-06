@@ -14,7 +14,7 @@
   <b>A unified, real-time command, telemetry, and forensic audit ecosystem designed for District Disaster Management Authorities (DDMA), Central Relief Warehouses, NDRF/SDRF Field Units, and District Emergency Operation Centers (DEOC).</b>
 </p>
 
-[System Overview](#-executive-summary) • [Core Portals](#-portal-architecture--capabilities) • [System Architecture](#-system-architecture--data-flow) • [Lifecycle & Workflows](#-operational-lifecycles--audit-guards) • [Version Changelog](#-version-control-history--major-releases) • [API Engine](#-api-endpoints--backend-architecture) • [Engineering Team](#-core-engineering--developer-credits)
+[Live Demo](https://app-2q45.vercel.app/) • [System Overview](#-executive-summary) • [Core Portals](#-portal-architecture--capabilities) • [System Architecture](#-system-architecture--data-flow) • [Lifecycle & Workflows](#-operational-lifecycles--audit-guards) • [Version Changelog](#-version-control-history--major-releases) • [API Engine](#-api-endpoints--backend-architecture) • [Engineering Team](#-core-engineering--developer-credits)
 
 ---
 

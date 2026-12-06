@@ -48,6 +48,10 @@ export const adminService = {
 
   getWeather() {
     return adminDb.getState().then(s => s.weather || {});
+  },
+
+  updateWeather(weatherData) {
+    return adminDb.saveWeather(weatherData);
   }
 };
 

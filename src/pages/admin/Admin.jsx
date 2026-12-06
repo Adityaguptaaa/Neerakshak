@@ -330,54 +330,64 @@ const markup = (
               <div className="cards-grid-3" id="fullFacilitiesCardGrid"></div>
             </div>
           </div>
-          {/* TAB 6: INTER-PORTAL REAL-TIME COMMS & DISPATCH CHAT */}
+          {/* TAB 6: INTER-PORTAL REAL-TIME COMMS + SEPARATE SIDE PANEL FOR CITIZEN INCIDENTS */}
           <div className="tab-view-pane" id="tab-interportal-comms">
-            <div id="portalChatMount_admin"></div>
+            <div className="comms-split-grid">
+              <div id="portalChatMount_admin" style={{ minWidth: 0 }}></div>
+              <aside className="aqua-card anim-card" id="citizenIncidentInboxPanel" style={{ padding: "12px 13px", display: "flex", flexDirection: "column", gap: "8px", maxHeight: "650px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "8px", borderBottom: "1px solid #e2e8f0" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
+                    <i className="fas fa-triangle-exclamation" style={{ color: "#dc2626", fontSize: "14px" }}></i>
+                    <h3 style={{ margin: 0, fontSize: "13px", fontWeight: 800, color: "var(--navy-deep)" }}>Citizen Incidents</h3>
+                    <span id="citizenIncidentCountBadge" style={{ fontSize: "10px", background: "#fee2e2", color: "#dc2626", padding: "1px 7px", borderRadius: "10px", fontWeight: 800 }}>0</span>
+                  </div>
+                  <button type="button" onClick={() => window.loadAdminCitizenIncidents && window.loadAdminCitizenIncidents()} title="Refresh Citizen SOS Requests" style={{ border: "1px solid #cbd5e1", background: "#f8fafc", color: "#334155", width: "26px", height: "26px", borderRadius: "6px", cursor: "pointer", fontSize: "11px" }}>
+                    <i className="fas fa-arrows-rotate"></i>
+                  </button>
+                </div>
+                <div id="citizenIncidentSideList" style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", paddingRight: "2px", maxHeight: "575px" }}>
+                  <div style={{ padding: "14px", textAlign: "center", color: "#64748b", fontSize: "11px" }}>Loading citizen reports...</div>
+                </div>
+              </aside>
+            </div>
           </div>
-          {/* TAB 7: AI FLOOD NEWSROOM & CITIZEN PRESS BULLETINS */}
+          {/* TAB 7: COMPACT AI FLOOD NEWSROOM & CITIZEN PRESS BULLETINS */}
           <div className="tab-view-pane" id="tab-ai-news">
-            <div className="aqua-card anim-card">
-              <div className="card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <h2>
+            <div className="aqua-card anim-card" style={{ padding: "14px 16px" }}>
+              <div className="card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: "10px", paddingBottom: "10px", borderBottom: "1px solid #e2e8f0" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <h2 style={{ margin: 0, fontSize: "15px" }}>
                     <i className="fas fa-newspaper" style={{ color: "#7c3aed" }}></i>
-                    {" AI Disaster Newsroom & Citizen Bulletins"}
+                    {" AI Newsroom"}
                   </h2>
-                  <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--muted)" }}>
-                    Groq LLaMA-3.3 continuously monitors field rescues, dispatches, and alerts to draft official press bulletins. Review and approve to publish live on the Public Portal.
-                  </p>
+                  <span id="aiPendingCountBadge" style={{ fontSize: "10.5px", background: "#fef3c7", color: "#b45309", padding: "2px 8px", borderRadius: "10px", fontWeight: "700" }}>0 Pending</span>
+                  <span id="aiPublishedCountBadge" style={{ fontSize: "10.5px", background: "#dcfce7", color: "#15803d", padding: "2px 8px", borderRadius: "10px", fontWeight: "700" }}>0 Live</span>
                 </div>
                 <button
                   className="card-btn-link"
                   id="btnGenerateAiNews"
                   onClick={() => window.generateAiNews && window.generateAiNews()}
-                  style={{ background: "#7c3aed", color: "#fff", padding: "8px 14px", borderRadius: "8px", fontWeight: "700", border: "none", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}
+                  style={{ background: "linear-gradient(135deg, #6d28d9, #7c3aed)", color: "#fff", padding: "6px 13px", borderRadius: "7px", fontSize: "11.5px", fontWeight: "700", border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px" }}
                 >
                   <i className="fas fa-wand-magic-sparkles"></i>
-                  <span>Generate AI News Now</span>
+                  <span>Generate AI News</span>
                 </button>
               </div>
 
-              {/* Status Banner */}
-              <div id="aiNewsStatusBanner" style={{ margin: "14px 0", padding: "10px 14px", background: "#f5f3ff", border: "1px solid #ddd6fe", borderRadius: "8px", fontSize: "12px", color: "#5b21b6", display: "flex", alignItems: "center", gap: "8px" }}>
-                <i className="fas fa-robot" style={{ fontSize: "16px" }}></i>
-                <span><strong>AI News Engine Active:</strong> Evaluates live operational logs across Ground, Warehouse, and Monitoring portals.</span>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "12px", alignItems: "start" }}>
+                <div>
+                  <h3 style={{ fontSize: "12px", color: "#475569", margin: "0 0 6px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.4px" }}>
+                    <i className="fas fa-clock" style={{ color: "#f59e0b" }}></i> Pending Approval
+                  </h3>
+                  <div id="aiPendingNewsList" style={{ display: "flex", flexDirection: "column", gap: "8px" }}></div>
+                </div>
+                <div>
+                  <h3 style={{ fontSize: "12px", color: "#475569", margin: "0 0 6px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.4px" }}>
+                    <i className="fas fa-globe" style={{ color: "#16a34a" }}></i> Live on Public Portal
+                  </h3>
+                  <div id="aiPublishedNewsList" style={{ display: "flex", flexDirection: "column", gap: "8px" }}></div>
+                </div>
               </div>
-
-              {/* Section 1: Pending Approvals */}
-              <h3 style={{ fontSize: "14px", color: "#072247", margin: "16px 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
-                <i className="fas fa-clock" style={{ color: "#f59e0b" }}></i>
-                <span>Pending Verification &amp; Approval</span>
-                <span id="aiPendingCountBadge" style={{ fontSize: "11px", background: "#fef3c7", color: "#b45309", padding: "2px 8px", borderRadius: "12px", fontWeight: "700" }}>0 Pending</span>
-              </h3>
-              <div id="aiPendingNewsList" style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "24px" }}></div>
-
-              {/* Section 2: Published Citizen News */}
-              <h3 style={{ fontSize: "14px", color: "#072247", margin: "16px 0 8px", display: "flex", alignItems: "center", gap: "8px" }}>
-                <i className="fas fa-circle-check" style={{ color: "#16a34a" }}></i>
-                <span>Live on Citizen Portal (Published)</span>
-              </h3>
-              <div id="aiPublishedNewsList" style={{ display: "flex", flexDirection: "column", gap: "10px" }}></div>
             </div>
           </div>
         </main>
@@ -663,44 +673,80 @@ const markup = (
         </div>
       </div>
       <div className="modal-overlay" id="alertModal" onClick={(event) => window.closeModal('alertModal')}>
-        <div className="modal-box" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-box" onClick={(event) => event.stopPropagation()} style={{ maxWidth: "600px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
             <h3 style={{ margin: "0", fontSize: "16px", color: "#b91c1c" }}>
               <i className="fas fa-bullhorn"></i>
-              {" Publish Public Flood Warning"}
+              {" Publish Detailed Area-Wise Flood Warning"}
             </h3>
-            <button onClick={(event) => window.closeModal('alertModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
+            <button type="button" onClick={(event) => window.closeModal('alertModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
               <i className="fas fa-times"></i>
             </button>
           </div>
           <form onSubmit={(event) => window.saveAlertRecord(event)}>
             <div className="form-grid-2">
               <div className="form-group">
-                <label>Target Location *</label>
-                {" "}
-                <input type="text" id="inpAlertLoc" className="form-control" placeholder="e.g. Chaygaon, North Kamrup" required />
+                <label>Select Marked Area / Sector</label>
+                <select id="inpAlertAreaSel" className="form-control" onChange={(e) => { const v = e.currentTarget.value; if (v && v !== 'CUSTOM') document.getElementById('inpAlertLoc').value = v; }}>
+                  <option value="CUSTOM">-- Select Area or Enter Below --</option>
+                </select>
               </div>
               <div className="form-group">
+                <label>Specific Target Location / Wards *</label>
+                <input type="text" id="inpAlertLoc" className="form-control" placeholder="e.g. Nirmali Ward 3–6, Supaul" required />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
                 <label>Severity Level *</label>
-                {" "}
                 <select id="inpAlertSev" className="form-control">
-                  <option value="Critical">Critical</option>
-                  <option value="High">High</option>
-                  <option value="Moderate">Moderate</option>
+                  <option value="Critical">Critical (Immediate Evacuation)</option>
+                  <option value="High">High (Danger Mark Exceeded)</option>
+                  <option value="Moderate">Moderate (Flood Watch)</option>
+                  <option value="Advisory">Advisory (Precautionary Notice)</option>
                 </select>
+              </div>
+              <div className="form-group">
+                <label>Alert Type / Trigger *</label>
+                <select id="inpAlertCat" className="form-control">
+                  <option value="River Overflow">River Level / Embankment Overflow</option>
+                  <option value="Embankment Breach Risk">Embankment Seepage / Breach Risk</option>
+                  <option value="Barrage Release">Dam / Barrage Gate Water Release</option>
+                  <option value="Flash Flood">Heavy Rain &amp; Urban Waterlogging</option>
+                  <option value="Evacuation Order">Mandatory Evacuation Directive</option>
+                </select>
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>River Basin / Circle</label>
+                <input type="text" id="inpAlertBasin" className="form-control" placeholder="e.g. Kosi River Basin • Supaul" />
+              </div>
+              <div className="form-group">
+                <label>Expected Rise / Safe Depth</label>
+                <input type="text" id="inpAlertRise" className="form-control" placeholder="e.g. +0.8m in 6 hrs (Move above 4ft)" />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>Nearest Relief Camp / Shelter</label>
+                <input type="text" id="inpAlertShelter" list="alertShelterOptions" className="form-control" placeholder="e.g. Nirmali High School Camp" />
+                <datalist id="alertShelterOptions"></datalist>
+              </div>
+              <div className="form-group">
+                <label>Valid Window &amp; Helpline</label>
+                <input type="text" id="inpAlertValid" className="form-control" defaultValue="Next 24 Hours • Helpline: 1077 / 112" />
               </div>
             </div>
             <div className="form-group">
               <label>Warning Headline *</label>
-              {" "}
-              <input type="text" id="inpAlertTitle" className="form-control" placeholder="e.g. River level approaching danger mark" required />
+              <input type="text" id="inpAlertTitle" className="form-control" placeholder="e.g. Urgent: Water Rising Above Danger Level in Ward 4" required />
             </div>
             <div className="form-group">
-              <label>Detailed Citizen Advisory *</label>
-              {" "}
-              <textarea id="inpAlertDesc" className="form-control" rows="3" placeholder="Safety instructions and relief shelter guidance..." required />
+              <label>Detailed Citizen Advisory &amp; Action Steps *</label>
+              <textarea id="inpAlertDesc" className="form-control" rows="2" placeholder="Clear evacuation instructions, livestock safety, boat pickup points, and shelter directions..." required />
             </div>
-            <button type="submit" className="btn-save-primary" style={{ background: "#dc2626" }}>Publish Flood Warning</button>
+            <button type="submit" className="btn-save-primary" style={{ background: "#dc2626" }}>Publish Area-Wise Flood Warning</button>
           </form>
         </div>
       </div>
@@ -739,27 +785,63 @@ const markup = (
         </div>
       </div>
       <div className="modal-overlay" id="weatherModal" onClick={(event) => window.closeModal('weatherModal')}>
-        <div className="modal-box" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-box" onClick={(event) => event.stopPropagation()} style={{ maxWidth: "600px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-            <h3 style={{ margin: "0", fontSize: "16px", color: "var(--navy-deep)" }}>{"Update Rainfall & Weather Advisory"}</h3>
-            <button onClick={(event) => window.closeModal('weatherModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
+            <h3 style={{ margin: "0", fontSize: "16px", color: "var(--navy-deep)" }}>
+              <i className="fas fa-cloud-showers-heavy" style={{ color: "#0284c7" }}></i>
+              {" Update Area-Wise Rainfall & Weather Advisory"}
+            </h3>
+            <button type="button" onClick={(event) => window.closeModal('weatherModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
               <i className="fas fa-times"></i>
             </button>
           </div>
           <form onSubmit={(event) => window.saveWeatherRecord(event)}>
             <div className="form-grid-2">
               <div className="form-group">
-                <label>24-Hr Rainfall</label>
-                {" "}
-                <input type="text" id="inpWeatherRain" className="form-control" defaultValue="78 mm (Heavy)" required />
+                <label>Target Area / Basin Sector *</label>
+                <select id="inpWeatherArea" className="form-control" required>
+                  <option value="All Basin Sectors">All Basin Sectors (Basin-Wide)</option>
+                </select>
               </div>
               <div className="form-group">
-                <label>Weather Warning</label>
-                {" "}
-                <input type="text" id="inpWeatherAdv" className="form-control" defaultValue="Orange Alert – Heavy Rain" required />
+                <label>Weather Alert Level *</label>
+                <select id="inpWeatherAdv" className="form-control" required>
+                  <option value="Red Alert – Extreme Rain">Red Alert – Extreme Rain</option>
+                  <option value="Orange Alert – Heavy Rain" defaultValue>Orange Alert – Heavy Rain</option>
+                  <option value="Yellow Alert – Rain Watch">Yellow Alert – Rain Watch</option>
+                  <option value="Green – Normal Monsoon">Green – Normal Conditions</option>
+                </select>
               </div>
             </div>
-            <button type="submit" className="btn-save-primary">Update Weather Telemetry</button>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>Sky / Weather Condition *</label>
+                <input type="text" id="inpWeatherCond" className="form-control" defaultValue="Heavy Monsoon Thunderstorms" required />
+              </div>
+              <div className="form-group">
+                <label>24-Hr Rainfall Accumulation *</label>
+                <input type="text" id="inpWeatherRain" className="form-control" defaultValue="78 mm (Heavy)" required />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>Rain Intensity &amp; Temp *</label>
+                <input type="text" id="inpWeatherTemp" className="form-control" defaultValue="18 mm/hr • 28°C (Feels 32°C)" required />
+              </div>
+              <div className="form-group">
+                <label>Wind Speed &amp; Humidity *</label>
+                <input type="text" id="inpWeatherHumidity" className="form-control" defaultValue="34 km/h NE • 89% RH" required />
+              </div>
+            </div>
+            <div className="form-group">
+              <label>Catchment Outlook (Next 24–72 Hrs) *</label>
+              <input type="text" id="inpWeatherForecast" className="form-control" defaultValue="Heavy showers over upstream catchment; stay clear of riverbanks" required />
+            </div>
+            <div className="form-group">
+              <label>Area-Wise Citizen &amp; Fisherman Advisory</label>
+              <textarea id="inpWeatherNotes" className="form-control" rows="2" placeholder="Instructions for low-lying areas, boats, electricity safety, and shelter readiness..." />
+            </div>
+            <button type="submit" className="btn-save-primary">Publish Area-Wise Weather Telemetry</button>
           </form>
         </div>
       </div>

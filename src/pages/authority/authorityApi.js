@@ -36,6 +36,19 @@ function getDefaultAuthoritySeed() {
   };
 }
 
+function deduplicateAllocations(list = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || item.isClosed || item.caseClosed) continue;
+    const key = String(item.village || item.destination || item.id || '').trim().toLowerCase();
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 // Fetch complete state from backend
 export async function fetchFullAuthorityState() {
   try {
@@ -43,6 +56,9 @@ export async function fetchFullAuthorityState() {
     if (res.ok) {
       const json = await res.json();
       if (json && json.success && json.data) {
+        if (Array.isArray(json.data.allocations)) {
+          json.data.allocations = deduplicateAllocations(json.data.allocations);
+        }
         cachedState = json.data;
         notifySync(cachedState);
         return cachedState;
@@ -66,27 +82,37 @@ export async function confirmRequestDecisionApi(index, decision, reason) {
     req.reason = reason || `${decision} by DDMA`;
 
     if (decision === 'Approved') {
-      const newAlloc = {
-        id: `ALC-${Math.floor(520 + Math.random() * 80)}`,
-        village: req.village,
-        summary: req.items,
-        godownStatus: 'Sent to Godown Manager • Preparing Dispatch',
-        deliveryProgress: 25,
-        timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-        assignedGodown: 'Central Relief Godown – Mirza (Bay 1)',
-        vehicle: 'Heavy Relief Truck AS-01-EC-4210',
-        driver: 'Rajesh Das (+91 98640-21943)',
-        escortOfficer: 'District Police Escort Assigned',
-        timeline: [
-          { step: 'Field Request Approved', time: 'Just now', status: 'done', detail: `Request ${req.id} for ${req.village} approved per flood assessment.` },
-          { step: 'Godown Stock Picking', time: 'Pending', status: 'active', detail: 'Picking verified relief inventory at Central Godown.' },
-          { step: 'Vehicle Loading & Gatepass', time: 'Pending', status: 'pending', detail: 'Pallets loading & weighbridge inspection.' },
-          { step: 'Route Transit', time: 'Pending', status: 'pending', detail: 'Moving towards destination sector.' },
-          { step: 'Camp Delivery Receipt', time: 'Pending', status: 'pending', detail: 'Handover to Ground Officer.' }
-        ]
-      };
       if (!cachedState.allocations) cachedState.allocations = [];
-      cachedState.allocations.unshift(newAlloc);
+      const reqVillageClean = String(req.village || '').trim().toLowerCase();
+      const existingAlloc = cachedState.allocations.find(a => a.village && a.village.trim().toLowerCase() === reqVillageClean);
+      if (existingAlloc) {
+        existingAlloc.summary = req.items || existingAlloc.summary;
+        existingAlloc.godownStatus = 'Sent to Godown Manager • Preparing Dispatch';
+        existingAlloc.timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      } else {
+        const newAlloc = {
+          id: `ALC-${Math.floor(520 + Math.random() * 80)}`,
+          village: req.village,
+          summary: req.items,
+          godownStatus: 'Sent to Godown Manager • Preparing Dispatch',
+          deliveryProgress: 25,
+          timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+          assignedGodown: 'Central Relief Godown – Mirza (Bay 1)',
+          vehicle: 'Heavy Relief Truck AS-01-EC-4210',
+          driver: 'Rajesh Das (+91 98640-21943)',
+          escortOfficer: 'District Police Escort Assigned',
+          timeline: [
+            { step: 'Field Request Approved', time: 'Just now', status: 'done', detail: `Request ${req.id} for ${req.village} approved per flood assessment.` },
+            { step: 'Godown Stock Picking', time: 'Pending', status: 'active', detail: 'Picking verified relief inventory at Central Godown.' },
+            { step: 'Vehicle Loading & Gatepass', time: 'Pending', status: 'pending', detail: 'Pallets loading & weighbridge inspection.' },
+            { step: 'Route Transit', time: 'Pending', status: 'pending', detail: 'Moving towards destination sector.' },
+            { step: 'Camp Delivery Receipt', time: 'Pending', status: 'pending', detail: 'Handover to Ground Officer.' }
+          ]
+        };
+        cachedState.allocations.unshift(newAlloc);
+  cachedState.allocations = deduplicateAllocations(cachedState.allocations);
+      }
+      cachedState.allocations = deduplicateAllocations(cachedState.allocations);
     }
 
     if (!cachedState.logs) cachedState.logs = [];
@@ -227,6 +253,7 @@ export async function allocateDirectResourcesApi(village, summary, officerDetail
   };
 
   cachedState.allocations.unshift(newAlloc);
+  cachedState.allocations = deduplicateAllocations(cachedState.allocations);
 
   // Auto-log in NDRF & SDRF Coordination tab
   if (!cachedState.coordinations) cachedState.coordinations = [];

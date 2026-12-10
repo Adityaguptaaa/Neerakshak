@@ -924,12 +924,14 @@ export default function Admin() {
       console.warn('setupRouteGuard notice:', e);
     }
     document.title = "NEERAKSHAK – Admin Portal | River & Flood Ecological Command";
+    let legacyCleanup = () => {};
     try {
-      initAdminPage();
+      legacyCleanup = initAdminPage() || (() => {});
     } catch (err) {
       console.error('initAdminPage error:', err);
     }
     return () => {
+      try { legacyCleanup(); } catch (e) {}
       try { cleanup(); } catch (e) {}
     };
   }, []);

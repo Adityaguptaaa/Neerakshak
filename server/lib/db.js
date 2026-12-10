@@ -350,8 +350,18 @@ export const adminDb = {
     const warning = Number(riverData.warning) || (danger - 0.8);
     const isDanger = cur >= danger;
     const isWarning = !isDanger && cur >= warning;
+    const trend = riverData.trend || 'Steady';
     const barColor = riverData.barColor || (isDanger ? '#dc2626' : (isWarning ? '#f97316' : '#16a34a'));
     const status = riverData.status || (isDanger ? 'CRITICAL_BREACH' : (isWarning ? 'WARNING_WATCH' : 'SAFE_FLOW'));
+
+    let telemetryMod = null;
+    try {
+      telemetryMod = await import('../admin/riverTelemetryService.js');
+    } catch (e) {}
+
+    const computedSpark = riverData.spark || (telemetryMod && typeof telemetryMod.buildRiverSparkPath === 'function'
+      ? telemetryMod.buildRiverSparkPath(trend, cur, danger)
+      : '');
 
     const river = {
       id: riverData.id || String(riverData.name || 'river').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -364,11 +374,11 @@ export const adminDb = {
       danger,
       warning,
       unit: riverData.unit || 'm',
-      trend: riverData.trend || 'Steady',
+      trend,
       barColor,
       status,
       dischargeFormatted: riverData.dischargeFormatted || '',
-      spark: riverData.spark || '',
+      spark: computedSpark,
       isManualOverride: true,
       source: 'Admin Manual CWC Log',
       lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
@@ -387,9 +397,9 @@ export const adminDb = {
     }
 
     try {
-      const { riverTelemetryService } = await import('../admin/riverTelemetryService.js');
-      if (riverTelemetryService && typeof riverTelemetryService.invalidateBasinCache === 'function') {
-        riverTelemetryService.invalidateBasinCache();
+      const rSvc = telemetryMod && telemetryMod.riverTelemetryService;
+      if (rSvc && typeof rSvc.invalidateBasinCache === 'function') {
+        rSvc.invalidateBasinCache();
       }
     } catch (e) {}
 

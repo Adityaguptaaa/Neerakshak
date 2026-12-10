@@ -416,6 +416,45 @@ async function fetchStationTelemetry(station) {
   };
 }
 
+export function buildRiverSparkPath(trend = 'Steady', current = 0, danger = 70) {
+  const cur = Number(current);
+  const dang = Number(danger) || 70;
+  const ratio = dang > 0 && !isNaN(cur) ? cur / dang : 0.9;
+  const endY = Math.round(Math.max(2, Math.min(16, 17 - (ratio - 0.85) * 75)));
+  const t = String(trend || '').toLowerCase();
+  let ys;
+  if (t === 'rising') {
+    ys = [
+      Math.min(17, endY + 12),
+      Math.min(17, endY + 9),
+      Math.min(16, endY + 7),
+      Math.min(15, endY + 4),
+      Math.min(13, endY + 2),
+      endY
+    ];
+  } else if (t === 'falling') {
+    ys = [
+      Math.max(2, endY - 12),
+      Math.max(2, endY - 9),
+      Math.max(3, endY - 7),
+      Math.max(4, endY - 4),
+      Math.max(5, endY - 2),
+      endY
+    ];
+  } else {
+    ys = [
+      Math.min(17, endY + 1),
+      endY,
+      Math.max(2, endY - 1),
+      endY,
+      Math.min(17, endY + 1),
+      endY
+    ];
+  }
+  const xs = [2, 12, 22, 32, 42, 52];
+  return ys.map((y, idx) => `${idx === 0 ? 'M' : 'L'}${xs[idx]} ${y}`).join(' ');
+}
+
 export const riverTelemetryService = {
   invalidateBasinCache(basinId = null) {
     if (basinId) {
@@ -477,13 +516,15 @@ export const riverTelemetryService = {
       const warn = !isNaN(Number(override.warning)) ? Number(override.warning) : r.warning;
       const isDanger = cur >= dang;
       const isWarn = !isDanger && cur >= warn;
+      const mergedTrend = override.trend || r.trend;
       return {
         ...r,
         current: cur,
         danger: dang,
-        trend: override.trend || r.trend,
+        trend: mergedTrend,
         barColor: isDanger ? '#dc2626' : (isWarn ? '#f97316' : '#16a34a'),
         status: isDanger ? 'CRITICAL_BREACH' : (isWarn ? 'WARNING_WATCH' : 'SAFE_FLOW'),
+        spark: override.spark || buildRiverSparkPath(mergedTrend, cur, dang),
         source: override.source || 'Admin Manual CWC Log',
         isManualOverride: true,
         lastUpdated: override.lastUpdated || r.lastUpdated

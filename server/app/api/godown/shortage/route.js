@@ -16,8 +16,8 @@ export async function OPTIONS() {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const idOrIndex = body.index !== undefined ? body.index : body.id;
-    const result = godownService.reportShortage(idOrIndex, body.reason);
+    const idOrIndex = body.allocId ?? (body.index !== undefined ? body.index : body.id);
+    const result = await godownService.flagShortage(idOrIndex, body.reason);
     return NextResponse.json({ success: true, data: result }, { headers: corsHeaders() });
   } catch (err) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500, headers: corsHeaders() });

@@ -180,12 +180,13 @@ export default function initGroundOfficerPage() {
   }
 
   function quickClearFirstActive() {
-    const deliveries = (state && state.deliveries) || [];
-    const activeDeliv = deliveries.find(d => !Boolean(d.groundOfficerCleared || d.reliefClearedForReturn));
-    if (activeDeliv) {
-      confirmSituationControlledOnGround(activeDeliv.dispatchId, activeDeliv.destination);
+    const ops = (state && state.operations) || [];
+    const activeOp = ops.find(o => !o.returnSubmitted && !o.isClosed);
+    if (activeOp) {
+      switchGroundTab('rescue-ops', document.querySelector('[data-tab=rescue-ops]'));
+      openReturnVerifyModal(activeOp.location || activeOp.sector);
     } else {
-      showToast('All active relief consignments are already cleared for return.');
+      showToast('No pending Return Ops sectors left.');
     }
   }
 
@@ -316,8 +317,8 @@ export default function initGroundOfficerPage() {
     const visAreas = areas.filter(a => areaFilter === 'ALL' || a.village === areaFilter);
     const visDeliv = deliveries.filter(d => (areaFilter === 'ALL' || d.destination === areaFilter) && (delivFilter === 'ALL' || d.destination === delivFilter));
     const visReports = fieldReports.filter(r => areaFilter === 'ALL' || r.village === areaFilter);
-    const visOps = operations.filter(o => (areaFilter === 'ALL' || o.location === areaFilter) && (rescueFilter === 'ALL' || o.location === rescueFilter));
-    const visReturns = returns.filter(r => (areaFilter === 'ALL' || r.location === areaFilter) && (returnFilter === 'ALL' || r.location === returnFilter));
+    const visOps = operations.filter(o => !o.returnSubmitted && !o.isClosed && (areaFilter === 'ALL' || o.location === areaFilter) && (rescueFilter === 'ALL' || o.location === rescueFilter));
+    const visReturns = returns.filter(r => r.isSubmittedByGround !== false && (areaFilter === 'ALL' || r.location === areaFilter) && (returnFilter === 'ALL' || r.location === returnFilter));
 
     const pendingDelivs = deliveries.filter(d => d.status === 'Pending Verification');
     const verifiedDelivs = deliveries.filter(d => d.status !== 'Pending Verification');
@@ -488,7 +489,7 @@ export default function initGroundOfficerPage() {
                         <td><strong>${it.name}</strong> <span style="font-size:10px; color:#64748b;">(${it.category})</span></td>
                         <td>${it.requested} Units</td>
                         <td style="color:#0369a1; font-weight:700;">${it.dispatched} Units</td>
-                        <td style="color:${it.received > 0 ? '#15803d' : '#64748b'}; font-weight:700;">${it.received > 0 ? `${it.received} Units` : (isVerified ? `${it.dispatched} Units` : 'Awaiting Count')}</td>
+                        <td style="color:${isVerified ? (it.received > 0 ? '#15803d' : '#d97706') : '#64748b'}; font-weight:700;">${isVerified ? `${it.received} Units` : 'Awaiting Count'}</td>
                         <td style="color:${!isVerified ? '#64748b' : ((it.shortage + it.damaged) > 0 ? '#dc2626' : '#15803d')}; font-weight:700;">
                           ${!isVerified ? '— (Awaiting Intake Count)' : ((it.shortage + it.damaged) > 0 ? `${it.shortage} Short, ${it.damaged} Dmg` : '0 Variance')}
                         </td>
@@ -639,24 +640,15 @@ export default function initGroundOfficerPage() {
                 <strong>Field SITREP:</strong> ${o.notes}
               </p>
               
-              <!-- RETURN CLEARANCE ACTIONS -->
+              <!-- RETURN CLEARANCE ACTIONS (Always opens validation form; never auto-submits) -->
               <div class="sub-card-footer" style="padding-top:10px; border-top:1px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                  ${!isControlled ? `
-                    <button type="button" class="btn-go primary" style="background:#15803d; border-color:#16a34a; font-size:11.5px; padding:7px 13px; font-weight:700;" onclick="window.confirmSituationControlledOnGround('${o.opId}', '${(o.location || '').replace(/'/g, "\\'")}')">
-                      <i class="fas fa-shield-check"></i> Confirm Situation Controlled & Release for Return
-                    </button>
-                    <button type="button" class="btn-go" style="font-size:11px; padding:6px 10px;" onclick="openRescueUpdateModal(${origIdx})">
-                      <i class="fas fa-pen"></i> Update Evacuation Progress
-                    </button>
-                  ` : `
-                    <span style="font-size:11px; font-weight:700; color:#15803d; padding:5px 10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; display:inline-flex; align-items:center; gap:5px;">
-                      <i class="fas fa-circle-check"></i> Situation Controlled & Equipment Released
-                    </span>
-                    <button type="button" class="btn-go primary" style="font-size:11px; padding:6px 12px;" onclick="window.switchGroundTab('return-verify', document.querySelector('[data-tab=return-verify]')); window.openReturnVerifyModal('${(o.location || '').replace(/'/g, "\\'")}');">
-                      <i class="fas fa-rotate-left"></i> Submit Ground Return Handover →
-                    </button>
-                  `}
+                  <button type="button" class="btn-go primary" style="background:#15803d; border-color:#16a34a; font-size:11.5px; padding:7px 13px; font-weight:700;" onclick="window.openReturnVerifyModal('${(o.location || '').replace(/'/g, "\\'")}')">
+                    <i class="fas fa-rotate-left"></i> Submit Return Handover →
+                  </button>
+                  <button type="button" class="btn-go" style="font-size:11px; padding:6px 10px;" onclick="window.openRescueUpdateModal(${origIdx})">
+                    <i class="fas fa-pen"></i> Update Evacuation Progress
+                  </button>
                 </div>
               </div>
             </div>
@@ -877,10 +869,10 @@ export default function initGroundOfficerPage() {
     `;
 
     const items = d.itemBreakdown || [];
-    const b = items[0] || { dispatched: 3 };
-    const j = items[1] || { dispatched: 33 };
-    const f = items[2] || { dispatched: 264 };
-    const m = items[3] || { dispatched: 44 };
+    const b = items[0] || { dispatched: 0 };
+    const j = items[1] || { dispatched: 0 };
+    const f = items[2] || { dispatched: 0 };
+    const m = items[3] || { dispatched: 0 };
 
     const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
     setVal('verBoatsRecv', b.dispatched);
@@ -892,7 +884,7 @@ export default function initGroundOfficerPage() {
     setVal('verMedsRecv', m.dispatched);
     setVal('verMedsDmg', 0);
     setVal('verEvidenceRef', d.evidenceRef || `WAYBILL-${d.dispatchId}`);
-    setVal('verRemarks', 'Physical cargo counted & verified intact at field depot gate.');
+    setVal('verRemarks', '');
 
     previewShortageCalc();
     document.getElementById('verifyDeliveryModal').classList.add('open');
@@ -901,14 +893,20 @@ export default function initGroundOfficerPage() {
   function previewShortageCalc() {
     const getNum = (id) => Number(document.getElementById(id)?.value) || 0;
     const dmg = getNum('verBoatsDmg') + getNum('verJacketsDmg') + getNum('verFoodDmg') + getNum('verMedsDmg');
+    const idx = Number(document.getElementById('verDelivIdx')?.value);
+    const d = (state?.deliveries || [])[idx];
+    const items = d?.itemBreakdown || [];
+    const dispTotal = (Number(items[0]?.dispatched || 0) + Number(items[1]?.dispatched || 0) + Number(items[2]?.dispatched || 0) + Number(items[3]?.dispatched || 0));
+    const recvTotal = getNum('verBoatsRecv') + getNum('verJacketsRecv') + getNum('verFoodRecv') + getNum('verMedsRecv');
+    const shortage = Math.max(0, dispTotal - recvTotal);
     const box = document.getElementById('shortagePreviewBox');
     if (!box) return;
 
-    if (dmg > 0) {
+    if (dmg > 0 || shortage > 0) {
       box.style.background = '#fef2f2';
       box.style.borderColor = '#fca5a5';
       box.style.color = '#991b1b';
-      box.innerHTML = `Auto-Detected Discrepancy: <strong>${dmg} Damaged Units</strong> flagged for State DEOC Monitoring Officer audit.`;
+      box.innerHTML = `Auto-Detected Discrepancy: <strong>${shortage} Short, ${dmg} Damaged</strong> flagged for Monitoring audit.`;
     } else {
       box.style.background = '#f0fdf4';
       box.style.borderColor = '#86efac';
@@ -923,7 +921,7 @@ export default function initGroundOfficerPage() {
     const d = (state.deliveries || [])[idx];
     if (!d) return;
 
-    const getNum = (id) => Number(document.getElementById(id)?.value) || 0;
+    const getNum = (id) => Math.max(0, Number(document.getElementById(id)?.value) || 0);
     const boatsRecv = getNum('verBoatsRecv');
     const boatsDmg = getNum('verBoatsDmg');
     const jacketsRecv = getNum('verJacketsRecv');
@@ -933,8 +931,14 @@ export default function initGroundOfficerPage() {
     const medsRecv = getNum('verMedsRecv');
     const medsDmg = getNum('verMedsDmg');
     const evidenceRef = document.getElementById('verEvidenceRef')?.value?.trim() || `WAYBILL-${d.dispatchId}`;
-    const remarks = document.getElementById('verRemarks')?.value?.trim() || 'Physical receipt signed';
+    const remarks = document.getElementById('verRemarks')?.value?.trim() || 'Physical receipt verified';
 
+    const items = d.itemBreakdown || [];
+    const totalShortage =
+      Math.max(0, (Number(items[0]?.dispatched || 0) - boatsRecv)) +
+      Math.max(0, (Number(items[1]?.dispatched || 0) - jacketsRecv)) +
+      Math.max(0, (Number(items[2]?.dispatched || 0) - foodRecv)) +
+      Math.max(0, (Number(items[3]?.dispatched || 0) - medsRecv));
     const totalDmg = boatsDmg + jacketsDmg + foodDmg + medsDmg;
     const summaryRecv = `${boatsRecv} Boats, ${jacketsRecv} Jackets, ${foodRecv} Food, ${medsRecv} Meds`;
 
@@ -947,18 +951,19 @@ export default function initGroundOfficerPage() {
         allocId: d.allocId,
         received: summaryRecv,
         damaged: totalDmg,
-        shortage: 0,
+        shortage: totalShortage,
         remarks,
         evidenceRef,
         verifiedBy: 'Bhaskar Jyoti Das (GO-KAM-04)',
         itemCounts: { boatsRecv, boatsDmg, jacketsRecv, jacketsDmg, foodRecv, foodDmg, medsRecv, medsDmg }
       });
 
+      state = getCurrentGroundState();
       renderAllGroundViews();
-      showToast(totalDmg > 0 ? `Delivery verified with discrepancy logged to Audit.` : `Physical delivery ${d.dispatchId} verified & logged.`);
+      showToast((totalDmg > 0 || totalShortage > 0) ? `Delivery verified with discrepancy (${totalShortage} short, ${totalDmg} dmg) logged to Audit.` : `Physical delivery ${d.dispatchId} verified & logged.`);
     } catch (err) {
       console.error('Verification error:', err);
-      showToast('Delivery verification recorded locally.');
+      showToast('Delivery verification recorded.');
     }
   }
 
@@ -1072,63 +1077,121 @@ export default function initGroundOfficerPage() {
     }
   }
 
-  function openReturnVerifyModal(preSelectedLoc) {
-    const areas = (state && state.areas) || [];
-    const sel = document.getElementById('rvLocationSel');
-    if (sel && areas.length > 0) {
-      sel.innerHTML = areas.map(a => `<option value="${a.village}">${a.village}</option>`).join('');
-      if (preSelectedLoc) sel.value = preSelectedLoc;
-    }
-    const currentLoc = sel?.value || preSelectedLoc || 'Assigned Sector';
-    const ret = (state?.returns || []).find(r => r.location === currentLoc || r.area === currentLoc);
-
-    const setVal = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.value = val;
+  function getSectorDispatchedGear(loc) {
+    const d = (state?.deliveries || []).find(item => item.destination && item.destination.toLowerCase() === String(loc || '').toLowerCase());
+    const items = d?.itemBreakdown || [];
+    return {
+      boats: Number(items[0]?.dispatched || 0),
+      jackets: Number(items[1]?.dispatched || 0),
+      tents: 0
     };
+  }
 
-    setVal('rvBoatsGood', ret?.boatsGood ?? 2);
-    setVal('rvBoatsDmg', ret?.boatsDamaged ?? 1);
-    setVal('rvBoatsMiss', ret?.boatsMissing ?? 0);
+  let isSubmittingReturn = false;
 
-    setVal('rvJacketsGood', ret?.jacketsGood ?? 31);
-    setVal('rvJacketsDmg', ret?.jacketsDamaged ?? 1);
-    setVal('rvJacketsMiss', ret?.jacketsMissing ?? 1);
+  function openReturnVerifyModal(preSelectedLoc) {
+    const opsPending = (state?.operations || []).filter(o => !o.returnSubmitted && !o.isClosed);
+    const areaOptions = opsPending.length > 0
+      ? opsPending.map(o => o.location)
+      : ((state?.areas || []).map(a => a.village));
+    const sel = document.getElementById('rvLocationSel');
+    if (sel) {
+      sel.innerHTML = areaOptions.length > 0
+        ? areaOptions.map(loc => `<option value="${loc}">${loc}</option>`).join('')
+        : `<option value="">No active sectors pending return</option>`;
+      if (preSelectedLoc && areaOptions.includes(preSelectedLoc)) sel.value = preSelectedLoc;
+    }
 
-    setVal('rvTentsGood', ret?.tentsGood ?? 11);
-    setVal('rvTentsDmg', ret?.tentsDamaged ?? 1);
-    setVal('rvTentsMiss', ret?.tentsMissing ?? 0);
+    const updateDispatchedBox = () => {
+      const loc = sel?.value || '';
+      const disp = getSectorDispatchedGear(loc);
+      const box = document.getElementById('rvDispatchedSummaryBox');
+      if (box) {
+        box.innerHTML = loc
+          ? `Dispatched to <strong>${loc}</strong>: <strong>${disp.boats} Boats</strong>, <strong>${disp.jackets} Life Jackets</strong>. Enter exact returned quantities below.`
+          : 'Select a sector and enter exact returned quantities.';
+      }
+    };
+    if (sel) sel.onchange = updateDispatchedBox;
+    updateDispatchedBox();
 
+    ['rvBoatsGood', 'rvBoatsDmg', 'rvBoatsMiss', 'rvJacketsGood', 'rvJacketsDmg', 'rvJacketsMiss', 'rvTentsGood', 'rvTentsDmg', 'rvTentsMiss'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const itemNameEl = document.getElementById('rvItemName');
+    if (itemNameEl) itemNameEl.value = '';
     const remarks = document.getElementById('rvRemarks');
-    if (remarks) remarks.value = ret?.remarks || 'Field rescue completed. 1 boat pontoon punctured during river crossing; 1 life jacket torn. Cleaned and packaged for Central Godown restock.';
+    if (remarks) remarks.value = '';
+    const btn = document.getElementById('rvSubmitBtn');
+    if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
     document.getElementById('returnVerifyModal').classList.add('open');
   }
 
   async function submitReturnVerification(e) {
     e.preventDefault();
-    const location = document.getElementById('rvLocationSel')?.value?.trim() || 'Assigned Sector';
-    const item = document.getElementById('rvItemName')?.value?.trim() || 'Rescue Equipment';
+    if (isSubmittingReturn) return;
 
-    const boatsGood = Number(document.getElementById('rvBoatsGood')?.value) || 0;
-    const boatsDamaged = Number(document.getElementById('rvBoatsDmg')?.value) || 0;
-    const boatsMissing = Number(document.getElementById('rvBoatsMiss')?.value) || 0;
+    const location = (document.getElementById('rvLocationSel')?.value || '').trim();
+    const item = (document.getElementById('rvItemName')?.value || '').trim();
+    const remarks = (document.getElementById('rvRemarks')?.value || '').trim();
 
-    const jacketsGood = Number(document.getElementById('rvJacketsGood')?.value) || 0;
-    const jacketsDamaged = Number(document.getElementById('rvJacketsDmg')?.value) || 0;
-    const jacketsMissing = Number(document.getElementById('rvJacketsMiss')?.value) || 0;
+    if (!location) {
+      showToast('Please select a sector before submitting return.');
+      return;
+    }
 
-    const tentsGood = Number(document.getElementById('rvTentsGood')?.value) || 0;
-    const tentsDamaged = Number(document.getElementById('rvTentsDmg')?.value) || 0;
-    const tentsMissing = Number(document.getElementById('rvTentsMiss')?.value) || 0;
+    const fieldIds = ['rvBoatsGood', 'rvBoatsDmg', 'rvBoatsMiss', 'rvJacketsGood', 'rvJacketsDmg', 'rvJacketsMiss', 'rvTentsGood', 'rvTentsDmg', 'rvTentsMiss'];
+    for (const id of fieldIds) {
+      const valStr = document.getElementById(id)?.value;
+      if (valStr === '' || valStr === undefined || isNaN(Number(valStr)) || Number(valStr) < 0) {
+        showToast('Please fill valid non-negative numbers in every return quantity field (enter 0 if none).');
+        return;
+      }
+    }
 
-    const remarks = document.getElementById('rvRemarks')?.value?.trim() || 'Field condition verified on ground';
+    const boatsGood = Number(document.getElementById('rvBoatsGood').value);
+    const boatsDamaged = Number(document.getElementById('rvBoatsDmg').value);
+    const boatsMissing = Number(document.getElementById('rvBoatsMiss').value);
 
-    closeModal('returnVerifyModal');
+    const jacketsGood = Number(document.getElementById('rvJacketsGood').value);
+    const jacketsDamaged = Number(document.getElementById('rvJacketsDmg').value);
+    const jacketsMissing = Number(document.getElementById('rvJacketsMiss').value);
+
+    const tentsGood = Number(document.getElementById('rvTentsGood').value);
+    const tentsDamaged = Number(document.getElementById('rvTentsDmg').value);
+    const tentsMissing = Number(document.getElementById('rvTentsMiss').value);
+
+    const boatsSum = boatsGood + boatsDamaged + boatsMissing;
+    const jacketsSum = jacketsGood + jacketsDamaged + jacketsMissing;
+    const tentsSum = tentsGood + tentsDamaged + tentsMissing;
+
+    if ((boatsSum + jacketsSum + tentsSum) <= 0 || !remarks) {
+      showToast('Cannot submit blank return: enter real returned quantities (> 0 total) and inspection notes.');
+      return;
+    }
+
+    const disp = getSectorDispatchedGear(location);
+    if (disp.boats > 0 && boatsSum > disp.boats) {
+      showToast(`Invalid boats return (${boatsSum}): only ${disp.boats} Boats were dispatched to ${location}.`);
+      return;
+    }
+    if (disp.jackets > 0 && jacketsSum > disp.jackets) {
+      showToast(`Invalid jackets return (${jacketsSum}): only ${disp.jackets} Jackets were dispatched to ${location}.`);
+      return;
+    }
+
+    isSubmittingReturn = true;
+    const btn = document.getElementById('rvSubmitBtn');
+    if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
 
     try {
       await submitReturnVerificationApi({
-        item,
+        item: item || `Relief Equipment Return (${location})`,
         location,
+        boatsDispatched: disp.boats,
+        jacketsDispatched: disp.jackets,
+        tentsDispatched: disp.tents,
         boatsGood,
         boatsDamaged,
         boatsMissing,
@@ -1142,11 +1205,16 @@ export default function initGroundOfficerPage() {
         officer: 'Bhaskar Jyoti Das (GO-KAM-04)'
       });
 
+      closeModal('returnVerifyModal');
+      state = getCurrentGroundState();
       renderAllGroundViews();
-      showToast(`Itemized return condition for ${location} submitted & synced with Godown Manager.`, 'success');
+      showToast(`Return audit submitted for ${location}. Removed from Return Ops & synced to Returns tab + Godown.`, 'success');
     } catch (err) {
       console.error('Return verification error:', err);
-      showToast('Return verification submitted.');
+      showToast(err.message || 'Return verification blocked — check entered values.');
+    } finally {
+      isSubmittingReturn = false;
+      if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
     }
   }
 

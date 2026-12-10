@@ -87,11 +87,44 @@ export default function initGodownPage() {
     updateGodownMapAllocations(state.allocations || []);
   }
 
-  let activeApprovedFilter = 'ALL';
+  let activeApprovedFilter = 'PENDING';
 
-  function filterApprovedTab(type = 'ALL') {
+  function filterApprovedTab(type = 'PENDING') {
     activeApprovedFilter = type;
     renderAllGodownViews();
+  }
+
+  function isAllocDispatched(a) {
+    if (!a) return false;
+    return a.status === 'Dispatched' ||
+      String(a.godownStatus || '').toLowerCase().includes('dispatched') ||
+      String(a.godownStatus || '').toLowerCase().includes('en-route') ||
+      Boolean(a.dispatchedDate) ||
+      (Boolean(a.refNo) && a.refNo !== '—' && String(a.refNo).startsWith('DSP-'));
+  }
+
+  function parseAllocNeeds(a) {
+    const sum = String(a?.summary || '');
+    const pick = (explicitVal, regex) => {
+      if (explicitVal !== undefined && explicitVal !== null && !isNaN(Number(explicitVal))) {
+        return Math.max(0, Number(explicitVal));
+      }
+      const m = sum.match(regex);
+      return m ? Math.max(0, Number(m[1])) : 0;
+    };
+    return {
+      boats: pick(a?.reqBoats ?? a?.boats, /(\d+)\s*(?:Rescue\s*)?Boats?/i),
+      jackets: pick(a?.reqJackets ?? a?.jackets, /(\d+)\s*(?:Life\s*)?Jackets?/i),
+      food: pick(a?.reqFood ?? a?.food, /(\d+)\s*(?:Food|Rations?|Packets?)/i),
+      meds: pick(a?.reqMeds ?? a?.meds, /(\d+)\s*(?:Med(?:s|ical|icine)?(?:\s*Kits?)?)/i)
+    };
+  }
+
+  function getStockByKeywords(keywords, invList) {
+    return (invList || []).reduce((sum, item) => {
+      const cat = ((item.category || '') + ' ' + (item.name || '')).toLowerCase();
+      return keywords.some(k => cat.includes(k.toLowerCase())) ? sum + Math.max(0, Number(item.available) || 0) : sum;
+    }, 0);
   }
 
   function switchGodownTab(tabKey, btnEl) {
@@ -164,7 +197,7 @@ export default function initGodownPage() {
     const allocUnits = visibleInv.reduce((s, i) => s + (Number(i.allocated) || 0), 0);
     const dispUnits = visibleInv.reduce((s, i) => s + (Number(i.dispatched) || 0), 0);
     const lowStockItems = visibleInv.filter(i => (Number(i.available) || 0) <= (Number(i.minLimit) || 0));
-    const pendingDispatches = allocations.filter(a => a.status !== 'Dispatched');
+    const pendingDispatches = allocations.filter(a => !isAllocDispatched(a));
 
     const navInvCount = document.getElementById('navInvCount');
     if (navInvCount) navInvCount.textContent = visibleInv.length;
@@ -197,30 +230,34 @@ export default function initGodownPage() {
     }
 
     // 2. Unified Approved Allocations, Stock Verification & Convoy Dispatch Renderer
-    const buildDispatchCards = (list) => {
+    const buildDispatchCards = (list, filterOverride = null) => {
+      const mode = filterOverride || activeApprovedFilter;
       let filtered = list;
-      if (activeApprovedFilter === 'PENDING') filtered = list.filter(a => a.status !== 'Dispatched');
-      if (activeApprovedFilter === 'DISPATCHED') filtered = list.filter(a => a.status === 'Dispatched');
-      if (activeApprovedFilter === 'SHORTAGE') filtered = list.filter(a => String(a.status || '').toLowerCase().includes('shortage'));
+      if (mode === 'PENDING') filtered = list.filter(a => !isAllocDispatched(a));
+      if (mode === 'DISPATCHED') filtered = list.filter(a => isAllocDispatched(a));
+      if (mode === 'SHORTAGE') filtered = list.filter(a => String(a.status || '').toLowerCase().includes('shortage'));
 
       if (filtered.length === 0) {
-        return `<div style="grid-column:1/-1; text-align:center; padding:18px; border:1.5px dashed #9cc3e6; border-radius:12px; color:var(--text-muted);">No Authority-approved allocations in this view.</div>`;
+        return `<div style="grid-column:1/-1; text-align:center; padding:18px; border:1.5px dashed #9cc3e6; border-radius:12px; color:var(--text-muted);">${mode === 'PENDING' ? 'No pending allocations awaiting dispatch.' : 'No Authority-approved allocations in this view.'}</div>`;
       }
-      return filtered.map((a, idx) => {
-        const isDispatched = a.status === 'Dispatched' ||
-          String(a.godownStatus || '').toLowerCase().includes('dispatched') ||
-          String(a.godownStatus || '').toLowerCase().includes('en-route') ||
-          Boolean(a.dispatchedDate) ||
-          (Boolean(a.refNo) && a.refNo !== '—' && a.refNo.startsWith('DSP-'));
+      return filtered.map((a) => {
+        const isDispatched = isAllocDispatched(a);
         const isShortage = String(a.status || '').toLowerCase().includes('shortage');
         const tone = isDispatched ? 'tone-good' : (isShortage ? 'tone-critical' : (a.severity === 'Critical' ? 'tone-critical' : 'tone-amber'));
         const isSel = selectedAllocId === a.id;
 
-        // Physical Stock Availability Verification check
-        const needs = a.needs || { boats: 1, jackets: 20, food: 200, meds: 30 };
-        const boatsAvail = (visibleInv.find(i => i.category === 'Rescue Boats')?.available) || 0;
-        const foodAvail = (visibleInv.find(i => i.category === 'Food Packets')?.available) || 0;
-        const isStockSufficient = boatsAvail >= (needs.boats || 0) && foodAvail >= (needs.food || 0);
+        // Strict Physical Stock Availability Check across ALL 4 resource types
+        const needs = parseAllocNeeds(a);
+        const boatsAvail = getStockByKeywords(['boat'], visibleInv);
+        const jacketsAvail = getStockByKeywords(['jacket'], visibleInv);
+        const foodAvail = getStockByKeywords(['food', 'ration'], visibleInv);
+        const medsAvail = getStockByKeywords(['med', 'kit'], visibleInv);
+        const isStockSufficient =
+          boatsAvail >= needs.boats &&
+          jacketsAvail >= needs.jackets &&
+          foodAvail >= needs.food &&
+          medsAvail >= needs.meds;
+        const canDispatch = !isDispatched && isStockSufficient;
 
         return `
           <div class="sub-card ${tone} ${isSel ? 'card-selected' : ''}" style="${isSel ? 'border:2px solid #0284c7; box-shadow:0 6px 20px rgba(2,132,199,0.22);' : ''}">
@@ -264,12 +301,12 @@ export default function initGodownPage() {
                   <button class="btn-gd warn" onclick="window.reportShortageToAuthority('${a.id}')" title="Report shortage to District Authority">
                     <i class="fas fa-triangle-exclamation"></i> Flag Shortage
                   </button>
-                  <button class="btn-gd primary" onclick="window.openDispatchModal('${a.id}')">
-                    <i class="fas fa-truck-fast"></i> Dispatch Convoy
+                  <button class="btn-gd primary" ${!canDispatch ? 'disabled style="opacity:0.5; cursor:not-allowed; background:#94a3b8; border-color:#94a3b8;" title="Shortage: add required stock to inventory before dispatch"' : ''} onclick="window.openDispatchModal('${a.id}')">
+                    <i class="fas ${canDispatch ? 'fa-truck-fast' : 'fa-lock'}"></i> ${canDispatch ? 'Dispatch Convoy' : 'Shortage — Add Stock'}
                   </button>
                 ` : `
                   <span style="display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:700; color:#15803d; background:#dcfce7; padding:4px 8px; border-radius:6px; border:1px solid #bbf7d0;">
-                    <i class="fas fa-lock"></i> Dispatched & Locked (${a.refNo && a.refNo !== '—' ? a.refNo : 'DSP'})
+                    <i class="fas fa-lock"></i> Dispatched (${a.refNo && a.refNo !== '—' ? a.refNo : 'DSP'})
                   </span>
                   <button class="btn-gd" style="color:#15803d; border-color:#86efac;" onclick="window.trackConvoyOnMap(${a.lat || 26.132}, ${a.lng || 91.515}, '${(a.destination || 'Sector').replace(/'/g, "\\'")}', '${a.refNo || 'DSP-2026'}', '${(a.vehicle || '').replace(/'/g, "\\'")}', '${(a.driver || '').replace(/'/g, "\\'")}')">
                     <i class="fas fa-route"></i> Track Convoy
@@ -282,13 +319,12 @@ export default function initGodownPage() {
       }).join('');
     };
 
-    const dispatchHtml = buildDispatchCards(allocations);
     const dashDisp = document.getElementById('dashDispatchCardGrid');
-    if (dashDisp) dashDisp.innerHTML = dispatchHtml;
+    if (dashDisp) dashDisp.innerHTML = buildDispatchCards(allocations, 'PENDING');
     const fullAppr = document.getElementById('fullApprovedReqGrid');
-    if (fullAppr) fullAppr.innerHTML = dispatchHtml;
+    if (fullAppr) fullAppr.innerHTML = buildDispatchCards(allocations);
     const fullDisp = document.getElementById('fullDispatchCardGrid');
-    if (fullDisp) fullDisp.innerHTML = dispatchHtml;
+    if (fullDisp) fullDisp.innerHTML = buildDispatchCards(allocations, 'PENDING');
 
     // 3. Complete Warehouse Inventory Cards
     const buildInventoryCards = (items, showEditBtn) => {
@@ -395,47 +431,51 @@ export default function initGodownPage() {
     const fullMove = document.getElementById('movementLogsCardGrid');
     if (fullMove) fullMove.innerHTML = movementHtml;
 
-    // 6. Stock Verification Grid
+    // 6. Stock Verification Grid (Only Pending Dispatch allocations)
     const stockVer = document.getElementById('stockVerificationGrid');
     if (stockVer) {
-      stockVer.innerHTML = allocations.length === 0
-        ? `<div style="grid-column:1/-1; text-align:center; padding:18px; color:var(--text-muted);">No allocations pending verification.</div>`
-        : allocations.map((a, idx) => {
-          const isDispatched = a.status === 'Dispatched' ||
-            String(a.godownStatus || '').toLowerCase().includes('dispatched') ||
-            String(a.godownStatus || '').toLowerCase().includes('en-route') ||
-            Boolean(a.dispatchedDate) ||
-            (Boolean(a.refNo) && a.refNo !== '—' && a.refNo.startsWith('DSP-'));
+      const pendingVer = (allocations || []).filter(a => !isAllocDispatched(a));
+      stockVer.innerHTML = pendingVer.length === 0
+        ? `<div style="grid-column:1/-1; text-align:center; padding:18px; color:var(--text-muted);">No allocations pending stock verification.</div>`
+        : pendingVer.map((a) => {
+          const needs = parseAllocNeeds(a);
+          const bAvail = getStockByKeywords(['boat'], visibleInv);
+          const jAvail = getStockByKeywords(['jacket'], visibleInv);
+          const fAvail = getStockByKeywords(['food', 'ration'], visibleInv);
+          const mAvail = getStockByKeywords(['med', 'kit'], visibleInv);
+          const sufficient = bAvail >= needs.boats && jAvail >= needs.jackets && fAvail >= needs.food && mAvail >= needs.meds;
           return `
-            <div class="sub-card ${isDispatched ? 'tone-good' : 'tone-critical'}">
+            <div class="sub-card ${sufficient ? 'tone-good' : 'tone-critical'}">
               <div class="sub-card-top">
                 <h4>${a.id} • ${a.destination}</h4>
-                <span class="pill ${isDispatched ? 'p-good' : 'p-critical'}">${isDispatched ? 'Stock Dispatched' : 'Stock Verified Ready'}</span>
+                <span class="pill ${sufficient ? 'p-good' : 'p-critical'}">${sufficient ? 'Stock Verified Ready' : 'Stock Shortage'}</span>
               </div>
               <div style="background:#f8fafc; border-radius:6px; padding:6px 8px; font-size:11.5px; margin:6px 0;">
                 <div>Allocated Need: <strong>${a.summary}</strong></div>
-                <div>Vehicle: <strong>${a.vehicle}</strong></div>
+                <div>Warehouse Stock: <strong>${bAvail} Boats, ${jAvail} Jackets, ${fAvail} Food, ${mAvail} Meds</strong></div>
               </div>
               <div class="sub-card-footer" style="align-items:center;">
-                ${!isDispatched
-                  ? `<button class="btn-gd primary" onclick="window.openDispatchModal('${a.id}')">Reserve & Dispatch</button>
-                     <button class="btn-gd warn" onclick="window.reportShortageToAuthority('${a.id}')">Report Shortage</button>`
-                  : `<span style="font-weight:700; color:#15803d; font-size:11px;"><i class="fas fa-lock"></i> Dispatched & Locked (${a.refNo})</span>
-                     <button class="btn-gd" style="color:#15803d; border-color:#86efac; font-size:11px;" onclick="window.trackConvoyOnMap(${a.lat || 26.132}, ${a.lng || 91.515}, '${(a.destination || 'Sector').replace(/'/g, "\\'")}', '${a.refNo || 'DSP-2026'}', '${(a.vehicle || '').replace(/'/g, "\\'")}', '${(a.driver || '').replace(/'/g, "\\'")}')"><i class="fas fa-route"></i> Track</button>`}
+                <button class="btn-gd primary" ${!sufficient ? 'disabled style="opacity:0.5; cursor:not-allowed; background:#94a3b8; border-color:#94a3b8;"' : ''} onclick="window.openDispatchModal('${a.id}')">${sufficient ? 'Reserve & Dispatch' : 'Shortage — Cannot Dispatch'}</button>
+                <button class="btn-gd warn" onclick="window.reportShortageToAuthority('${a.id}')">Report Shortage</button>
               </div>
             </div>
           `;
         }).join('');
     }
 
-    // 7. Returns Tab: Dispatched Area Selector & Return Intake Form
+    // 7. Returns Tab: Dispatched Area Selector & Return Intake Form (Exclude already-restocked areas)
     const returnsAreaList = document.getElementById('returnsDispatchedAreasList');
     if (returnsAreaList) {
-      const dispatchedAllocations = (allocations || []).filter(a => 
-        a.status === 'Dispatched' || 
-        String(a.godownStatus || '').toLowerCase().includes('dispatched') ||
-        String(a.godownStatus || '').toLowerCase().includes('en-route')
-      );
+      const dispatchedAllocations = (allocations || []).filter(a => {
+        if (!isAllocDispatched(a)) return false;
+        const alreadyDone = (returns || []).some(r =>
+          ((r.area && r.area.toLowerCase() === String(a.destination || '').toLowerCase()) ||
+           (r.allocId && r.allocId === a.id) ||
+           (r.refNo && a.refNo && r.refNo === a.refNo)) &&
+          (r.warehouseRestocked === true || r.godownVerified === true || String(r.status || '').includes('Restocked'))
+        );
+        return !alreadyDone;
+      });
 
       if (dispatchedAllocations.length === 0) {
         returnsAreaList.innerHTML = `
@@ -510,52 +550,60 @@ export default function initGodownPage() {
       }
     }
 
-    // Return Management Audited Cards
+    // Return Management Audited Cards (Strictly gate Verify & Restock until Ground Officer has verified)
     const returnsGrid = document.getElementById('returnsCardGrid');
     if (returnsGrid) {
-      returnsGrid.innerHTML = returns.length === 0
+      const pendingOrActiveReturns = (returns || []).filter(r => !r.isClosed && r.status !== 'Case Closed & Archived');
+      returnsGrid.innerHTML = pendingOrActiveReturns.length === 0
         ? `<div style="grid-column:1/-1; text-align:center; padding:16px; color:var(--text-muted);">No post-operation return entries recorded yet.</div>`
-        : returns.map(r => {
+        : pendingOrActiveReturns.map(r => {
           const isRestocked = Boolean(r.warehouseRestocked || r.godownVerified);
-          const isGroundVerified = Boolean(r.groundVerified || String(r.verificationStatus || '').includes('Ground'));
+          const vStatus = String(r.verificationStatus || '').toLowerCase();
+          const isGroundVerified = Boolean(r.groundVerified === true || r.isSubmittedByGround === true || vStatus.includes('verified by ground'));
 
           return `
-          <div class="sub-card ${isRestocked ? 'tone-good' : (r.damaged > 0 || r.missing > 0 ? 'tone-amber' : 'tone-blue')}" style="padding:14px 16px; border-left:4px solid ${isRestocked ? '#16a34a' : '#0284c7'};">
+          <div class="sub-card ${isRestocked ? 'tone-good' : (isGroundVerified ? 'tone-blue' : 'tone-amber')}" style="padding:14px 16px; border-left:4px solid ${isRestocked ? '#16a34a' : (isGroundVerified ? '#0284c7' : '#f59e0b')};">
             <div class="sub-card-top" style="margin-bottom:6px;">
               <div>
                 <h4 style="margin:0 0 2px;"><i class="fas fa-boxes-stacked" style="color:#0284c7; margin-right:5px;"></i>${r.area || r.resourceName || 'Relief Consignment Return'}</h4>
                 <span style="font-size:11px; color:var(--text-muted);">${r.id} • Ref: <strong>${r.refNo || 'DSP-2026'}</strong></span>
               </div>
               <span class="pill ${isRestocked ? 'p-good' : (isGroundVerified ? 'p-info' : 'p-amber')}" style="font-size:10px; font-weight:700;">
-                ${isRestocked ? '✓ Warehouse Restocked' : (isGroundVerified ? 'Field Verified by Ground' : (r.verificationStatus || 'Pending Intake'))}
+                ${isRestocked ? '✓ Warehouse Restocked' : (isGroundVerified ? '✓ Verified by Ground Officer' : '⏳ Awaiting Ground Verification')}
               </span>
             </div>
             <div class="meta-box-4" style="grid-template-columns: repeat(3, 1fr); margin:8px 0;">
-              <div><span>Good</span><strong style="color:#15803d;">${r.boatsReturned !== undefined ? (r.boatsReturned + r.jacketsReturned) : r.good}</strong></div>
-              <div><span>Damaged</span><strong style="color:#d97706;">${r.boatsDamaged !== undefined ? (r.boatsDamaged + r.jacketsDamaged) : r.damaged}</strong></div>
-              <div><span>Missing</span><strong style="color:#dc2626;">${r.boatsMissing !== undefined ? (r.boatsMissing + r.jacketsMissing) : r.missing}</strong></div>
+              <div><span>Good</span><strong style="color:#15803d;">${r.boatsReturned !== undefined ? (Number(r.boatsReturned || 0) + Number(r.jacketsReturned || 0) + Number(r.tentsReturned || 0)) : (r.good || 0)}</strong></div>
+              <div><span>Damaged</span><strong style="color:#d97706;">${r.boatsDamaged !== undefined ? (Number(r.boatsDamaged || 0) + Number(r.jacketsDamaged || 0) + Number(r.tentsDamaged || 0)) : (r.damaged || 0)}</strong></div>
+              <div><span>Missing</span><strong style="color:#dc2626;">${r.boatsMissing !== undefined ? (Number(r.boatsMissing || 0) + Number(r.jacketsMissing || 0)) : (r.missing || 0)}</strong></div>
             </div>
-            <div style="font-size:11px; color:#334155;"><strong>Handover By:</strong> ${r.returnedByOfficer || 'NDRF Officer'} (${r.officerId || 'GO-KAM-04'})</div>
+            <div style="font-size:11px; color:#334155;"><strong>Handover By:</strong> ${r.returnedByOfficer || 'Ground Officer'}${r.officerId ? ` (${r.officerId})` : ''}</div>
             <div style="font-size:10px; color:var(--text-muted); margin-top:4px;"><i class="far fa-clock"></i> ${r.date}</div>
 
-            <!-- Godown Physical Restock Verification Action -->
+            <!-- Godown Physical Restock Verification Action (Locked until Ground Officer verifies) -->
             <div style="margin-top:10px; padding-top:8px; border-top:1px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <span style="font-size:10.5px; color:#64748b;">
                 ${isRestocked 
                   ? `<i class="fas fa-circle-check" style="color:#16a34a;"></i> Restocked by <b>${r.verifiedByManager || 'Warehouse Manager'}</b>`
-                  : `<i class="fas fa-dolly" style="color:#0284c7;"></i> Awaiting physical bay check & inventory restock.`
+                  : (isGroundVerified
+                    ? `<i class="fas fa-dolly" style="color:#0284c7;"></i> Ground verification complete. Ready to verify & restock.`
+                    : `<i class="fas fa-lock" style="color:#d97706;"></i> Waiting for Ground Officer return verification.`)
                 }
               </span>
               <div>
-                ${!isRestocked ? `
-                  <button class="btn-gd primary" style="background:#15803d; border-color:#16a34a; font-weight:700; font-size:11px; padding:6px 12px;" onclick="window.verifyWarehouseReturnRestock('${r.id || r.retId}', '${(r.area || '').replace(/'/g, "\\'")}')">
-                    <i class="fas fa-boxes-packing"></i> Verify & Restock to Warehouse (वेरीफाई एवं गोदाम में रिस्टॉक करें)
+                ${isRestocked ? `
+                  <span style="font-size:11px; font-weight:700; color:#15803d; padding:4px 8px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:5px;">
+                    <i class="fas fa-check-double"></i> Verified & Restocked
+                  </span>
+                ` : (!isGroundVerified ? `
+                  <button type="button" class="btn-gd" disabled style="opacity:0.55; cursor:not-allowed; font-size:11px; padding:6px 12px;" title="Enabled only after Ground Officer verifies & submits return">
+                    <i class="fas fa-lock"></i> Locked (Awaiting Ground Verify)
                   </button>
                 ` : `
-                  <span style="font-size:11px; font-weight:700; color:#15803d; padding:4px 8px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:5px;">
-                    <i class="fas fa-check-double"></i> Physically Restocked in Warehouse Stock
-                  </span>
-                `}
+                  <button type="button" class="btn-gd primary" style="background:#15803d; border-color:#16a34a; font-weight:700; font-size:11px; padding:6px 12px;" onclick="window.verifyWarehouseReturnRestock('${r.id || r.retId}', '${(r.area || '').replace(/'/g, "\\'")}')">
+                    <i class="fas fa-boxes-packing"></i> Verify & Restock to Warehouse
+                  </button>
+                `)}
               </div>
             </div>
           </div>
@@ -753,14 +801,22 @@ export default function initGodownPage() {
       Boolean(alloc.dispatchedDate) ||
       (Boolean(alloc.refNo) && alloc.refNo !== '—' && alloc.refNo.startsWith('DSP-'));
 
+    const needs = parseAllocNeeds(alloc);
+    const invAll = (state && state.inventory) || [];
+    const bAvail = getStockByKeywords(['boat'], invAll);
+    const jAvail = getStockByKeywords(['jacket'], invAll);
+    const fAvail = getStockByKeywords(['food', 'ration'], invAll);
+    const mAvail = getStockByKeywords(['med', 'kit'], invAll);
+    const canDisp = !isDispatched && bAvail >= needs.boats && jAvail >= needs.jackets && fAvail >= needs.food && mAvail >= needs.meds;
+
     box.innerHTML = `
       <div style="background:#ffffff; border:1px solid #d5e8f8; border-radius:10px; padding:10px; font-size:11.5px;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:6px;">
           <div>
             <h4 style="margin:0; font-size:13.5px; color:#0f172a;">${alloc.destination}</h4>
-            <span style="font-size:10.5px; color:#64748b;">${alloc.block || 'Kamrup Sector'} • Ref: <strong>${alloc.refNo && alloc.refNo !== '—' ? alloc.refNo : alloc.id}</strong></span>
+            <span style="font-size:10.5px; color:#64748b;">${alloc.block || 'Sector'} • Ref: <strong>${alloc.refNo && alloc.refNo !== '—' ? alloc.refNo : alloc.id}</strong></span>
           </div>
-          <span class="pill ${isDispatched ? 'p-good' : 'p-critical'}">${alloc.status}</span>
+          <span class="pill ${isDispatched ? 'p-good' : (canDisp ? 'p-amber' : 'p-critical')}">${isDispatched ? 'Dispatched' : (canDisp ? 'Pending' : 'Shortage')}</span>
         </div>
 
         <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:7px 9px; margin-bottom:8px;">
@@ -773,11 +829,11 @@ export default function initGodownPage() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; font-size:11px;">
           <div style="background:#f8fafc; padding:5px 7px; border-radius:6px; border:1px solid #e2e8f0;">
             <span style="color:#64748b; display:block;">Vehicle:</span>
-            <strong>${alloc.vehicle}</strong>
+            <strong>${alloc.vehicle || 'Pending'}</strong>
           </div>
           <div style="background:#f8fafc; padding:5px 7px; border-radius:6px; border:1px solid #e2e8f0;">
-            <span style="color:#64748b; display:block;">Driver:</span>
-            <strong>${alloc.driver || 'Rajesh Das'}</strong>
+            <span style="color:#64748b; display:block;">Assigned Escort:</span>
+            <strong>${alloc.leadOfficerName ? `${alloc.leadAgency || 'NDRF'} ${alloc.leadOfficerName}` : (alloc.driver || 'Pending')}</strong>
           </div>
         </div>
 
@@ -786,8 +842,8 @@ export default function initGodownPage() {
             <i class="fas fa-crosshairs"></i> Map Center
           </button>
           ${!isDispatched ? `
-            <button class="btn-gd primary" style="flex:1.5; justify-content:center; padding:6px; font-size:11px;" onclick="window.openDispatchModal('${alloc.id}')">
-              <i class="fas fa-truck-fast"></i> Dispatch Convoy
+            <button class="btn-gd primary" ${!canDisp ? 'disabled style="flex:1.5; justify-content:center; padding:6px; font-size:11px; opacity:0.5; cursor:not-allowed; background:#94a3b8; border-color:#94a3b8;"' : 'style="flex:1.5; justify-content:center; padding:6px; font-size:11px;"'} onclick="window.openDispatchModal('${alloc.id}')">
+              <i class="fas ${canDisp ? 'fa-truck-fast' : 'fa-lock'}"></i> ${canDisp ? 'Dispatch Convoy' : 'Shortage Blocked'}
             </button>
           ` : `
             <span style="flex:1.5; text-align:center; background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; border-radius:6px; padding:6px; font-size:11px; font-weight:700;">
@@ -896,17 +952,16 @@ export default function initGodownPage() {
     const availFood = getCategoryAvailableStock(['food', 'ration']);
     const availMeds = getCategoryAvailableStock(['medicine', 'med', 'kit']);
 
-    // Pre-fill resource quantities from summary
-    const sum = String(alloc.summary || '');
-    const bMatch = sum.match(/(\d+)\s*(?:Boats?|Rescue Boats?)/i);
-    const jMatch = sum.match(/(\d+)\s*(?:Jackets?|Life Jackets?)/i);
-    const fMatch = sum.match(/(\d+)\s*(?:Food|Food Packets?)/i);
-    const mMatch = sum.match(/(\d+)\s*(?:Meds?|Medicines?|Kits?)/i);
+    const reqs = parseAllocNeeds(alloc);
+    const reqBoats = reqs.boats;
+    const reqJackets = reqs.jackets;
+    const reqFood = reqs.food;
+    const reqMeds = reqs.meds;
 
-    const reqBoats = bMatch ? Number(bMatch[1]) : 0;
-    const reqJackets = jMatch ? Number(jMatch[1]) : 0;
-    const reqFood = fMatch ? Number(fMatch[1]) : 0;
-    const reqMeds = mMatch ? Number(mMatch[1]) : 0;
+    if (reqBoats > availBoats || reqJackets > availJackets || reqFood > availFood || reqMeds > availMeds) {
+      showToast(`Shortage Alert: Required (${reqBoats} Boats, ${reqJackets} Jackets, ${reqFood} Food, ${reqMeds} Meds) exceeds available stock. Replenish stock first!`);
+      return;
+    }
 
     // Update Available & Required labels
     const bStockLbl = document.getElementById('dispBoatsStockLabel');
@@ -934,7 +989,7 @@ export default function initGodownPage() {
     const fInput = document.getElementById('dispFoodInput');
     const mInput = document.getElementById('dispMedsInput');
 
-    const validateInput = (input, maxAvail, name) => {
+    const validateInput = (input, minReq, maxAvail, name) => {
       const val = Number(input.value);
       const warn = document.getElementById('dispStockWarningMsg');
       if (val > maxAvail) {
@@ -944,40 +999,23 @@ export default function initGodownPage() {
           warn.style.color = '#dc2626';
         }
         showToast(`Cannot dispatch more than present inventory stock of ${name} (${maxAvail} Available)`);
+      } else if (val < minReq) {
+        if (warn) {
+          warn.textContent = `Short quantity: ${name} requires at least ${minReq}. Dispatch blocked until required quantity is entered.`;
+          warn.style.color = '#dc2626';
+        }
       }
     };
 
-    // Strict validation: cap input by present inventory stock
-    if (bInput) {
-      bInput.max = availBoats;
-      bInput.value = Math.min(reqBoats, availBoats);
-      bInput.oninput = () => validateInput(bInput, availBoats, 'Boats');
-    }
-    if (jInput) {
-      jInput.max = availJackets;
-      jInput.value = Math.min(reqJackets, availJackets);
-      jInput.oninput = () => validateInput(jInput, availJackets, 'Life Jackets');
-    }
-    if (fInput) {
-      fInput.max = availFood;
-      fInput.value = Math.min(reqFood, availFood);
-      fInput.oninput = () => validateInput(fInput, availFood, 'Food Packets');
-    }
-    if (mInput) {
-      mInput.max = availMeds;
-      mInput.value = Math.min(reqMeds, availMeds);
-      mInput.oninput = () => validateInput(mInput, availMeds, 'Medicine Kits');
-    }
+    if (bInput) { bInput.min = reqBoats; bInput.max = availBoats; bInput.value = reqBoats; bInput.oninput = () => validateInput(bInput, reqBoats, availBoats, 'Boats'); }
+    if (jInput) { jInput.min = reqJackets; jInput.max = availJackets; jInput.value = reqJackets; jInput.oninput = () => validateInput(jInput, reqJackets, availJackets, 'Life Jackets'); }
+    if (fInput) { fInput.min = reqFood; fInput.max = availFood; fInput.value = reqFood; fInput.oninput = () => validateInput(fInput, reqFood, availFood, 'Food Packets'); }
+    if (mInput) { mInput.min = reqMeds; mInput.max = availMeds; mInput.value = reqMeds; mInput.oninput = () => validateInput(mInput, reqMeds, availMeds, 'Medicine Kits'); }
 
     const warnMsg = document.getElementById('dispStockWarningMsg');
     if (warnMsg) {
-      if (reqBoats > availBoats || reqJackets > availJackets || reqFood > availFood || reqMeds > availMeds) {
-        warnMsg.textContent = '⚠️ Stock deficit: quantities capped to available warehouse inventory';
-        warnMsg.style.color = '#dc2626';
-      } else {
-        warnMsg.textContent = '✓ Full required stock available in depot';
-        warnMsg.style.color = '#15803d';
-      }
+      warnMsg.textContent = '✓ Full required stock verified in depot';
+      warnMsg.style.color = '#15803d';
     }
 
     const now = new Date();
@@ -1017,25 +1055,31 @@ export default function initGodownPage() {
       }, 0);
     };
 
+    const reqs = parseAllocNeeds(alloc);
+    if (boatsDisp < reqs.boats || jacketsDisp < reqs.jackets || foodDisp < reqs.food || medsDisp < reqs.meds) {
+      showToast(`Dispatch blocked: Entered quantities cannot be less than Authority required stock!`);
+      return;
+    }
+
     const availB = getCategoryAvailableStock(['boat']);
     const availJ = getCategoryAvailableStock(['jacket']);
     const availF = getCategoryAvailableStock(['food', 'ration']);
     const availM = getCategoryAvailableStock(['medicine', 'med', 'kit']);
 
-    if (boatsDisp > availB) {
-      showToast(`Cannot dispatch ${boatsDisp} Boats. Only ${availB} available in warehouse!`);
+    if (boatsDisp > availB || reqs.boats > availB) {
+      showToast(`Shortage blocked: ${reqs.boats} Boats needed, only ${availB} available in warehouse!`);
       return;
     }
-    if (jacketsDisp > availJ) {
-      showToast(`Cannot dispatch ${jacketsDisp} Jackets. Only ${availJ} available in warehouse!`);
+    if (jacketsDisp > availJ || reqs.jackets > availJ) {
+      showToast(`Shortage blocked: ${reqs.jackets} Jackets needed, only ${availJ} available in warehouse!`);
       return;
     }
-    if (foodDisp > availF) {
-      showToast(`Cannot dispatch ${foodDisp} Food Packets. Only ${availF} available in warehouse!`);
+    if (foodDisp > availF || reqs.food > availF) {
+      showToast(`Shortage blocked: ${reqs.food} Food Packets needed, only ${availF} available in warehouse!`);
       return;
     }
-    if (medsDisp > availM) {
-      showToast(`Cannot dispatch ${medsDisp} Medicine Kits. Only ${availM} available in warehouse!`);
+    if (medsDisp > availM || reqs.meds > availM) {
+      showToast(`Shortage blocked: ${reqs.meds} Medicine Kits needed, only ${availM} available in warehouse!`);
       return;
     }
 
@@ -1054,27 +1098,21 @@ export default function initGodownPage() {
         jackets: jacketsDisp,
         food: foodDisp,
         meds: medsDisp,
-        verifiedOfficerName: alloc?.leadOfficerName || 'Inspector Rajesh Kalita',
-        verifiedOfficerId: alloc?.leadOfficerId || 'NDRF-1BN-842',
-        verifiedAgency: alloc?.leadAgency || 'NDRF (1st Bn)',
+        verifiedOfficerName: alloc?.leadOfficerName || '',
+        verifiedOfficerId: alloc?.leadOfficerId || '',
+        verifiedAgency: alloc?.leadAgency || '',
         officerVerified
       });
 
       state = getCurrentGodownState();
       window.godownState = state;
-      if (alloc) {
-        alloc.status = 'Dispatched';
-        alloc.summary = providedSummary;
-        alloc.godownStatus = `Dispatched (${res?.refNo || 'DSP-2026'}) • En-Route`;
-        alloc.refNo = res?.refNo || 'DSP-2026';
-      }
       renderAllGodownViews();
       updateGodownMapAllocations(state.allocations || []);
       renderSelectedAllocBox(allocId);
-      showToast(`Convoy Dispatched for ${dest} with: ${providedSummary} • Handed to ${alloc?.leadOfficerName || 'Lead Officer'} (Ref: ${res?.refNo || 'DSP-2026'}).`);
+      showToast(`Convoy Dispatched for ${dest} with: ${providedSummary} (Ref: ${res?.refNo || 'DSP'}). Removed from pending queue.`);
     } catch (err) {
-      console.error('Dispatch error:', err);
-      showToast('Dispatch recorded locally.');
+      showToast(err.message || 'Dispatch blocked due to stock shortage.');
+      return;
     }
   }
 
@@ -1466,18 +1504,10 @@ export default function initGodownPage() {
         conditionNotes: notes
       });
 
-      // Update local state inventory for Good restocked items
-      const boatInv = (state.inventory || []).find(i => i.id === 'INV-01' || i.name.toLowerCase().includes('boat'));
-      if (boatInv) {
-        boatInv.available = (Number(boatInv.available) || 0) + boatsGood;
-      }
-      const jacketInv = (state.inventory || []).find(i => i.id === 'INV-02' || i.name.toLowerCase().includes('jacket'));
-      if (jacketInv) {
-        jacketInv.available = (Number(jacketInv.available) || 0) + jacketsGood;
-      }
-
+      await fetchGodownState();
+      state = getCurrentGodownState();
       renderAllGodownViews();
-      showToast(`Consignment return recorded for ${areaName}! ${boatsGood} Boats & ${jacketsGood} Jackets restocked to available inventory. Marked as 'Pending Ground Officer Verification'.`);
+      showToast(`Return intake logged for ${areaName}. Restock will unlock once Ground Officer verifies.`);
     } catch (err) {
       console.error('Error submitting area return form:', err);
       showToast('Return recorded locally.');
@@ -1570,13 +1600,17 @@ export default function initGodownPage() {
         })
       });
       const data = await res.json();
-      if (data.success) {
-        showToast(`✓ Relief equipment from ${area} verified and restocked into warehouse inventory!`, 'success');
-        await fetchGodownState();
+      if (!res.ok || !data.success) {
+        showToast(data.error || 'Cannot verify return restock until Ground Officer verifies first!');
+        return;
       }
+      showToast(`✓ Relief equipment from ${area} verified and restocked into warehouse inventory!`, 'success');
+      await fetchGodownState();
+      state = getCurrentGodownState();
+      renderAllGodownViews();
     } catch (e) {
       console.error('verifyWarehouseReturnRestock error:', e);
-      showToast('Warehouse restock completed.');
+      showToast('Failed to verify warehouse restock.');
     }
   }
 

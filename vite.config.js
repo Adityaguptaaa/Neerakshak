@@ -225,10 +225,15 @@ function authorityBackendPlugin() {
               return;
             }
             if (method === 'PATCH') {
-              const { index, id, decision, reason } = body;
-              const reqItem = await authorityDb.updateRequest(id || index, decision, reason);
-              res.statusCode = 200;
-              res.end(JSON.stringify({ success: true, data: reqItem }));
+              const { index, id, decision, reason, leadAgency, leadOfficerName, leadOfficerId, leadOfficerContact } = body;
+              const reqItem = await authorityDb.updateRequest(id !== undefined ? id : index, decision, reason, {
+                leadAgency,
+                leadOfficerName,
+                leadOfficerId,
+                leadOfficerContact
+              });
+              res.statusCode = reqItem ? 200 : 404;
+              res.end(JSON.stringify({ success: Boolean(reqItem), data: reqItem }));
               return;
             }
           }
@@ -370,6 +375,11 @@ function godownBackendPlugin() {
           // Dispatch
           if (pathname === '/api/godown/dispatch' && method === 'POST') {
             const result = await godownDb.dispatchConvoy(body);
+            if (result && result.success === false) {
+              res.statusCode = result.status || 400;
+              res.end(JSON.stringify({ success: false, error: result.error }));
+              return;
+            }
             res.statusCode = 200;
             res.end(JSON.stringify({ success: true, refNo: result.refNo, data: result }));
             return;
@@ -386,6 +396,11 @@ function godownBackendPlugin() {
           // Returns
           if (pathname === '/api/godown/returns/verify-restock' || (pathname === '/api/godown/returns' && (method === 'PATCH' || (method === 'POST' && body.action === 'verify-restock')))) {
             const result = await godownDb.verifyWarehouseRestock(body);
+            if (result && result.success === false) {
+              res.statusCode = result.status || 400;
+              res.end(JSON.stringify({ success: false, error: result.error }));
+              return;
+            }
             res.statusCode = 200;
             res.end(JSON.stringify({ success: true, data: result }));
             return;
@@ -505,6 +520,11 @@ function groundBackendPlugin() {
           if (pathname.endsWith('/returns')) {
             if (method === 'POST') {
               const ret = await groundDb.submitReturnVerification(body);
+              if (ret && ret.success === false) {
+                res.statusCode = ret.status || 400;
+                res.end(JSON.stringify({ success: false, error: ret.error }));
+                return;
+              }
               res.statusCode = 200;
               res.end(JSON.stringify({ success: true, data: ret }));
               return;
@@ -636,6 +656,11 @@ function monitoringBackendPlugin() {
 
           if (pathname === '/api/monitoring/cases/close' && method === 'POST') {
             const result = await monitoringDb.closeReturnCase(body);
+            if (result && result.success === false) {
+              res.statusCode = result.status || 400;
+              res.end(JSON.stringify({ success: false, error: result.error }));
+              return;
+            }
             res.statusCode = 200;
             res.end(JSON.stringify({ success: true, data: result }));
             return;

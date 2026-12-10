@@ -190,7 +190,7 @@ function renderAllViews(state) {
   renderSectorDropdowns(state);
   renderDashboard(state);
   renderAreaTracing(state.lifecycles || []); // Function 2 (includes merged delivery verifications & driver/vehicle telemetry)
-  renderReconciliationTable(state.reconciliation || []); // Function 3
+  renderReconciliationTable(state.lifecycles || [], state.returns || []); // Function 3 (Live Pipeline)
   renderDiscrepancies(state.discrepancies || []); // Function 4
   renderReturns(state.returns || []); // Function 5 (Itemized return condition breakdown & dual-verification sign-off)
   renderLogs(state.logs || []); // Function 6 (State multi-agency notification feed with Admin flood pins)
@@ -228,13 +228,13 @@ function renderKpis(state) {
   if (!container) return;
 
   const kpis = state.kpis || {};
-  const approved = kpis.totalApproved || 4220;
-  const dispatched = kpis.totalDispatched || 4220;
-  const received = kpis.totalReceived || 3876;
-  const pendingDel = kpis.pendingVerifications || 1;
-  const shortages = kpis.activeShortages || 0;
-  const evacuated = kpis.totalEvacuated || 48;
-  const pendingAud = kpis.pendingAudits || 2;
+  const approved = Number(kpis.totalApproved) || 0;
+  const dispatched = Number(kpis.totalDispatched) || 0;
+  const received = Number(kpis.totalReceived) || 0;
+  const pendingDel = Number(kpis.pendingVerifications) || 0;
+  const shortages = Number(kpis.activeShortages) || 0;
+  const evacuated = Number(kpis.totalEvacuated) || 0;
+  const pendingAud = Number(kpis.pendingAudits) || 0;
 
   container.innerHTML = `
     <div class="kpi-card tone-indigo">
@@ -486,49 +486,59 @@ function renderAreaTracing(lifecycles) {
   }).join('');
 }
 
-// FUNCTION 3: RECONCILIATION & CROSS-VERIFICATION
-function renderReconciliationTable(records) {
+// FUNCTION 3: LIVE SECTOR VERIFICATION & CASE-CLOSE PIPELINE
+function renderReconciliationTable(lifecycles = [], returns = []) {
   const tbody = document.getElementById('reconcileTableBody');
   if (!tbody) return;
 
-  if (records.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 24px;">No reconciliation ledger records found.</td></tr>`;
+  const activeItems = (lifecycles || []).filter(lc => {
+    const areaName = lc.village || lc.area || '';
+    return activeAreaFilter === 'ALL' || areaName === activeAreaFilter;
+  });
+
+  if (activeItems.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 24px;">No active flood sectors in verification pipeline.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = records.map(r => {
-    const dest = r.destination || r.area || r.village || 'Sector';
+  tbody.innerHTML = activeItems.map(lc => {
+    const areaName = lc.village || lc.area || 'Sector';
+    const ret = (returns || []).find(r => (r.area || '').toLowerCase() === areaName.toLowerCase());
+    const groundRetOk = Boolean(ret?.ground?.isVerified === true);
+    const godownRetOk = Boolean(ret?.godown?.isVerified === true);
+    const canClose = Boolean(groundRetOk && godownRetOk && !ret?.caseClosed);
+
     return `
       <tr>
-        <td><strong>${r.resource}</strong></td>
-        <td><span style="color:#0284c7; font-weight:600; cursor:pointer;" onclick="window.inspectSectorByName('${dest}')">${dest}</span></td>
-        <td>${r.approved}</td>
-        <td>${r.dispatched}</td>
-        <td>${r.received !== null && r.received !== undefined ? r.received : '— (In Transit)'}</td>
-        <td style="color: ${r.difference === 0 ? '#16a34a' : '#dc2626'}; font-weight: 700;">
-          ${r.difference === 0 ? '0 (Matched)' : `-${r.difference} Shortage`}
-        </td>
+        <td><strong style="color:#0284c7; cursor:pointer;" onclick="window.inspectSectorByName('${areaName.replace(/'/g, "\\'")}')">${areaName}</strong></td>
+        <td>${lc.resourcesAllocated || 'Pending'}</td>
+        <td>${lc.resourcesDispatched || 'Pending'}</td>
+        <td><span class="badge ${lc.stages?.verification ? 'badge-good' : 'badge-transit'}">${lc.groundVerificationStatus || 'Pending'}</span></td>
+        <td><span class="badge ${groundRetOk ? 'badge-good' : 'badge-transit'}">${groundRetOk ? 'Verified' : 'Pending'}</span></td>
+        <td><span class="badge ${godownRetOk ? 'badge-good' : 'badge-transit'}">${godownRetOk ? 'Verified & Restocked' : (groundRetOk ? 'Awaiting Godown' : 'Locked')}</span></td>
         <td>
-          <span class="badge ${r.status === 'Reconciled & Restocked' ? 'badge-good' : (r.status === 'Discrepancy Flagged' ? 'badge-damaged' : 'badge-transit')}">
-            ${r.status}
-          </span>
+          ${canClose
+            ? `<button type="button" class="btn-mo" style="background:#16a34a; color:#fff; border-color:#15803d; padding:4px 10px; font-size:11px;" onclick="window.switchMonitorTab('returns', document.querySelector('[data-tab=returns]'))"><i class="fas fa-stamp"></i> Ready to Close →</button>`
+            : `<span class="badge badge-transit">${groundRetOk ? 'Awaiting Godown Verify' : 'Awaiting Ground Return'}</span>`
+          }
         </td>
       </tr>
     `;
   }).join('');
 }
 
-// FUNCTION 4: DISCREPANCY MANAGEMENT (Status flow: Open → Under Review → Clarification Requested → Escalated → Resolved → Closed)
+// FUNCTION 4: DISCREPANCY MANAGEMENT (Only active unresolved shortages; resolved/closed disappear)
 function renderDiscrepancies(discrepancies) {
   const container = document.getElementById('fullDiscrepancyGrid');
   if (!container) return;
 
-  if (discrepancies.length === 0) {
+  const activeDisc = (discrepancies || []).filter(d => d && d.status !== 'Closed' && d.status !== 'Resolved');
+  if (activeDisc.length === 0) {
     container.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; color: #16a34a; padding: 30px; font-weight:600;">✅ No active supply discrepancies or shortages recorded! All consignments reconciled.</div>`;
     return;
   }
 
-  container.innerHTML = discrepancies.map(d => {
+  container.innerHTML = activeDisc.map(d => {
     const dest = d.destination || d.area || 'Field Sector';
     const itemDesc = d.item || d.resource || 'Discrepancy Flagged';
     const status = d.status || 'Open';
@@ -621,22 +631,23 @@ function renderReturns(returns) {
   const cardsGrid = document.getElementById('returnAuditCardsGrid');
   const tbody = document.getElementById('returnAuditBody');
 
+  const activeReturns = (returns || []).filter(r => !r.caseClosed && r.status !== 'Closed' && r.status !== 'Closed & Audited');
   const filtered = activeReturnSectorFilter === 'ALL'
-    ? returns
-    : returns.filter(r => (r.area === activeReturnSectorFilter || r.village === activeReturnSectorFilter));
+    ? activeReturns
+    : activeReturns.filter(r => (r.area === activeReturnSectorFilter || r.village === activeReturnSectorFilter));
 
   if (cardsGrid) {
     if (!filtered || filtered.length === 0) {
-      cardsGrid.innerHTML = `<div style="grid-column:1/-1; text-align: center; color: #64748b; padding: 24px; background:#fff; border-radius:12px; border:1px dashed #cbd5e1;">No post-operation asset return cases found for selected filter.</div>`;
+      cardsGrid.innerHTML = `<div style="grid-column:1/-1; text-align: center; color: #64748b; padding: 24px; background:#fff; border-radius:12px; border:1px dashed #cbd5e1;">No active post-operation return cases pending audit.</div>`;
     } else {
       cardsGrid.innerHTML = filtered.map(ret => {
         const isClosed = Boolean(ret.caseClosed || ret.status === 'Closed');
         const ground = ret.ground || {};
         const godown = ret.godown || {};
-        const isGroundOk = Boolean(ground.isVerified || ground.status?.includes('Verified'));
-        const isGodownOk = Boolean(godown.isVerified || godown.status?.includes('Restocked'));
+        const isGroundOk = Boolean(ground.isVerified === true);
+        const isGodownOk = Boolean(godown.isVerified === true);
         const bothOk = isGroundOk && isGodownOk;
-        const canClose = Boolean(ret.canClose || (bothOk && !isClosed && (ground.good > 0 || godown.good > 0)));
+        const canClose = Boolean(bothOk && !isClosed);
 
         return `
           <div class="return-case-card" style="border-left: 5px solid ${isClosed ? '#15803d' : (bothOk ? '#0284c7' : '#f59e0b')};">
@@ -700,8 +711,8 @@ function renderReturns(returns) {
                 <div style="font-size:10.5px; color:#475569; font-style:italic; margin-top:4px;">
                   "${ground.remarks || 'Field relief assets accounted for and released to convoy.'}"
                 </div>
-                <div style="font-size:10px; color:#15803d; font-weight:700; margin-top:6px;">
-                  Status: ${ground.status || 'Verified on Ground'} • ${ground.time || 'Field Intake'}
+                <div style="font-size:10px; color:${isGroundOk ? '#15803d' : '#d97706'}; font-weight:700; margin-top:6px;">
+                  Status: ${ground.status || 'Pending Ground Return Verify'} • ${ground.time || 'Pending'}
                 </div>
               </div>
 
@@ -711,7 +722,7 @@ function renderReturns(returns) {
                   <i class="fas fa-warehouse"></i> 2. Central Godown Warehouse Intake
                 </div>
                 <div style="font-size:11px; color:#1e293b; margin-bottom:4px;">
-                  Manager: <b>${godown.manager || 'Rajesh Das (Warehouse Manager)'}</b>
+                  Manager: <b>${godown.manager || 'Pending Warehouse Verify'}</b>
                 </div>
                 <div class="verif-counts-row">
                   <span class="verif-count-pill good"><i class="fas fa-check"></i> Restocked: ${godown.good || 0}</span>
@@ -719,42 +730,34 @@ function renderReturns(returns) {
                   <span class="verif-count-pill missing"><i class="fas fa-xmark"></i> Missing: ${godown.missing || 0}</span>
                 </div>
                 <div style="font-size:10.5px; color:#475569; font-style:italic; margin-top:4px;">
-                  "${godown.notes || 'Physical inspection completed at intake bay. Restocked into active inventory.'}"
+                  "${godown.notes || 'Waiting for Ground & Warehouse verification.'}"
                 </div>
-                <div style="font-size:10px; color:#0284c7; font-weight:700; margin-top:6px;">
-                  Status: ${godown.status || 'Warehouse Restocked'} • ${godown.time || 'Warehouse Bay'}
+                <div style="font-size:10px; color:${isGodownOk ? '#0284c7' : '#d97706'}; font-weight:700; margin-top:6px;">
+                  Status: ${godown.status || 'Pending Godown Verify'} • ${godown.time || 'Pending'}
                 </div>
               </div>
             </div>
 
-            <!-- Footer: Variance & Case Band Karne Ka Option -->
+            <!-- Footer: Variance & Two-Stage Case Close Gate -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-top:8px; border-top:1px dashed #e2e8f0; margin-top:6px;">
               <div style="font-size:11.5px;">
                 <b>Audit Variance:</b> ${ret.variance === 0
-                  ? `<span style="color:#15803d; font-weight:700;"><i class="fas fa-circle-check"></i> 0 (Zero Variance - Both Counts Match)</span>`
+                  ? `<span style="color:#15803d; font-weight:700;"><i class="fas fa-circle-check"></i> 0 (Matched)</span>`
                   : `<span style="color:#dc2626; font-weight:700;"><i class="fas fa-triangle-exclamation"></i> Variance: ${ret.variance} Units Mismatch</span>`
                 }
               </div>
 
               <div style="display:flex; gap:8px; align-items:center;">
-                ${isClosed
-                  ? `<span class="badge-sealed">
-                       <i class="fas fa-stamp"></i> Audit Sealed & Case Closed by DEOC (Seal: <b>${ret.sealNo || 'DEOC-AUD-2026'}</b>)
+                ${canClose
+                  ? `<button type="button" class="btn-close-case" onclick="window.closeReturnAuditCase('${ret.caseId}', '${(ret.area || '').replace(/'/g, "\\'")}')">
+                       <i class="fas fa-stamp"></i> Close Case & Sign-Off Audit
+                     </button>
+                     <button type="button" class="btn-mo" style="padding: 5px 10px; font-size:11px;" onclick="window.requestReturnClarification('${(ret.area || '').replace(/'/g, "\\'")}')">
+                       <i class="fas fa-question-circle"></i> Ask Clarification
+                     </button>`
+                  : `<span style="display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:6px; background:#fffbeb; color:#92400e; border:1px solid #fcd34d; font-size:11px; font-weight:700;">
+                       <i class="fas fa-lock"></i> ${isGroundOk ? 'Awaiting Godown Restock Verify to Unlock Close Case' : 'Awaiting Ground Return Verify & Godown Verify to Unlock Close Case'}
                      </span>`
-                  : (canClose
-                      ? `<button class="btn-close-case" onclick="window.closeReturnAuditCase('${ret.caseId}', '${ret.area}')">
-                           <i class="fas fa-stamp"></i> Close Case & Sign-Off Audit (केस बंद करें)
-                         </button>
-                         <button class="btn-mo" style="padding: 5px 10px; font-size:11px;" onclick="window.requestReturnClarification('${ret.area}')">
-                           <i class="fas fa-question-circle"></i> Ask Clarification
-                         </button>`
-                      : `<button class="btn-mo" disabled style="opacity:0.55; cursor:not-allowed;" title="Cannot close: Ground Officer and Warehouse Manager must both complete physical verification before sign-off.">
-                           <i class="fas fa-lock"></i> Verification Pending (Cannot Close)
-                         </button>
-                         <button class="btn-mo" style="padding: 5px 10px; font-size:11px; background:#0284c7; color:#fff;" onclick="window.requestReturnClarification('${ret.area}')">
-                           <i class="fas fa-question-circle"></i> Request Verification
-                         </button>`
-                    )
                 }
               </div>
             </div>
@@ -816,16 +819,16 @@ export async function closeReturnAuditCase(caseId, area) {
   try {
     await closeReturnCaseApi({ caseId, area });
     showToast(`Case ${caseId} for ${area} officially closed, sealed and moved to History!`, 'success');
-    refreshMonitoringData();
+    await refreshMonitoringData();
     setTimeout(() => {
       const histBtn = document.querySelector('[data-tab=history]');
       if (histBtn && window.switchMonitorTab) {
         window.switchMonitorTab('history', histBtn);
       }
-    }, 500);
+    }, 350);
   } catch (err) {
     console.error('closeReturnAuditCase error:', err);
-    showToast(`Case closed locally.`, 'success');
+    showToast(err.message || 'Cannot close case until both Ground Officer and Godown Officer verify.', 'error');
   }
 }
 

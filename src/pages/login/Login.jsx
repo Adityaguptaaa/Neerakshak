@@ -139,9 +139,6 @@ const markup = (
                 </button>
               </div>
 
-              {/* Active Role Context Line */}
-              <div className="role-desc" id="roleDesc"></div>
-
               <form id="loginForm" noValidate autoComplete="off">
                 {/* Step 2: Jurisdiction Basin Selector */}
                 <div className="form-field-block">
@@ -161,7 +158,7 @@ const markup = (
                   </div>
                 </div>
 
-                {/* Step 3: Officer ID + Password Grid */}
+                {/* Step 3: Officer ID */}
                 <div className="form-field-block">
                   <label className="field-label" htmlFor="uid">
                     <i className="fas fa-id-badge"></i> Designated Officer ID
@@ -170,91 +167,45 @@ const markup = (
                     <i className="fas fa-user input-leading-icon"></i>
                     <input id="uid" type="text" placeholder="e.g. ad1558bk" spellCheck="false" autoCapitalize="none" />
                   </div>
-                  <div className="uid-format-hint" id="uidFormatHint">
-                    <i className="fas fa-id-card-clip"></i>
-                    <span>Format: <strong>ad</strong> + <strong>1558</strong> + <strong>bk</strong></span>
-                  </div>
                 </div>
 
-                {/* Password & Security Verification Paired Row */}
-                <div className="auth-credentials-grid">
-                  <div className="form-field-block">
+                {/* Step 4: Security PIN */}
+                <div className="form-field-block">
+                  <div className="field-label-row">
                     <label className="field-label" htmlFor="pwd">
                       <i className="fas fa-key"></i> Security PIN
                     </label>
-                    <div className="input-box">
-                      <i className="fas fa-lock input-leading-icon"></i>
-                      <input id="pwd" type="password" placeholder="Enter PIN" />
-                      <button type="button" className="password-eye-btn" id="eye" aria-label="Show password">
-                        <i className="fas fa-eye-slash"></i>
-                      </button>
-                    </div>
-                    <div className="caps-alert" id="caps">
-                      <i className="fas fa-triangle-exclamation"></i> Caps Lock ON
-                    </div>
+                    <a href="#" id="forgot" className="forgot-pwd-link">
+                      <i className="far fa-circle-question"></i> Forgot PIN?
+                    </a>
                   </div>
-
-                  <div className="form-field-block">
-                    <label className="field-label" htmlFor="capA">
-                      <i className="fas fa-shield-check"></i> Verification
-                    </label>
-                    <div className="security-capsule">
-                      <div className="captcha">
-                        <span id="capQ">7 + 5 = ?</span>
-                        <button type="button" id="capRefresh" aria-label="New question" title="Refresh challenge">
-                          <i className="fas fa-rotate"></i>
-                        </button>
-                      </div>
-                      <div className="cap-divider" aria-hidden="true"></div>
-                      <div className="cap-answer-box">
-                        <input id="capA" type="text" inputMode="numeric" placeholder="Ans" />
-                      </div>
-                    </div>
+                  <div className="input-box">
+                    <i className="fas fa-lock input-leading-icon"></i>
+                    <input id="pwd" type="password" placeholder="Enter Security PIN" />
+                    <button type="button" className="password-eye-btn" id="eye" aria-label="Show password">
+                      <i className="fas fa-eye-slash"></i>
+                    </button>
                   </div>
-                </div>
-
-                {/* Options Row */}
-                <div className="remember-forgot-row">
-                  <label className="remember-check">
-                    <input type="checkbox" id="rem" />
-                    <span className="toggle-track" aria-hidden="true"></span>
-                    <span>Keep me signed in</span>
-                  </label>
-                  <a href="#" id="forgot" className="forgot-pwd-link">
-                    <i className="far fa-circle-question"></i> Forgot PIN?
-                  </a>
+                  <div className="caps-alert" id="caps">
+                    <i className="fas fa-triangle-exclamation"></i> Caps Lock ON
+                  </div>
                 </div>
 
                 {/* Validation Messages */}
                 <div className="msg" id="msg"></div>
 
-                {/* Primary CTA */}
+                {/* Primary CTA + Tiny Instant Login Pill */}
                 <button type="submit" className="login-submit-btn" id="btn">
                   <i className="fas fa-arrow-right-to-bracket"></i>
                   <span>Sign In to Command Portal</span>
                 </button>
-
-                {/* Quick Drill Access Drawer */}
-                <div className="demo-launcher-strip">
-                  <span className="demo-label"><i className="fas fa-terminal"></i> Drill Access</span>
-                  <div className="demo-actions">
-                    <button type="button" className="demo-pill" id="demoFill" title="Auto-fill sample credentials">
-                      <i className="fas fa-wand-magic-sparkles"></i> Auto-fill
-                    </button>
-                    <button type="button" className="demo-pill instant" id="demoGo" title="Instant 1-click bypass enter">
-                      <i className="fas fa-bolt"></i> Instant Enter
-                    </button>
-                  </div>
+                <div className="instant-login-row">
+                  <button type="button" className="instant-login-pill" id="demoGo" title="1-Click Instant Login with selected role & basin">
+                    <i className="fas fa-bolt"></i>
+                    <span>Instant Login</span>
+                  </button>
                 </div>
               </form>
-            </div>
-
-            {/* Clean Footer Bar */}
-            <div className="card-subfooter">
-              <span className="security-tagline">
-                <i className="fas fa-circle-check"></i> Government Disaster Response Network
-              </span>
-              <span className="version-tag">v2.6</span>
             </div>
           </div>
         </div>

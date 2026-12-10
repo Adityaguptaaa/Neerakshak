@@ -768,7 +768,7 @@ const markup = (
               <div className="form-group">
                 <label>Current Water Level (m) *</label>
                 {" "}
-                <input type="number" step="0.1" id="inpRiverLevel" className="form-control" required />
+                <input type="number" step="0.01" id="inpRiverLevel" className="form-control" required />
               </div>
               <div className="form-group">
                 <label>Flow Trend</label>
@@ -924,12 +924,14 @@ export default function Admin() {
       console.warn('setupRouteGuard notice:', e);
     }
     document.title = "NEERAKSHAK – Admin Portal | River & Flood Ecological Command";
+    let legacyCleanup = () => {};
     try {
-      initAdminPage();
+      legacyCleanup = initAdminPage() || (() => {});
     } catch (err) {
       console.error('initAdminPage error:', err);
     }
     return () => {
+      try { legacyCleanup(); } catch (e) {}
       try { cleanup(); } catch (e) {}
     };
   }, []);

@@ -4,8 +4,8 @@
 
 import { getDatabase } from './mongodb.js';
 
-// Real operational cache (clean empty state by default)
-let cache = {
+// Real operational cache (shared across Next.js route bundles via globalThis)
+const defaultCacheState = () => ({
   admin: {
     areas: [],
     rivers: [],
@@ -45,7 +45,28 @@ let cache = {
     escalations: [],
     chats: {}
   }
-};
+});
+
+let cache = globalThis.__neerakshakDbCache || (globalThis.__neerakshakDbCache = defaultCacheState());
+
+export function parseResourceQuantities(summary = '', src = {}) {
+  const txt = String(summary || '');
+  const pickNum = (keys, regex) => {
+    for (const k of keys) {
+      if (src[k] !== undefined && src[k] !== null && src[k] !== '' && !isNaN(Number(src[k]))) {
+        return Math.max(0, Number(src[k]));
+      }
+    }
+    const m = txt.match(regex);
+    return m ? Math.max(0, Number(m[1])) : 0;
+  };
+  const boats = pickNum(['extraBoats', 'boats', 'dispatchedBoats'], /(\d+)\s*(?:rescue\s*)?boats?/i);
+  const jackets = pickNum(['extraJackets', 'jackets', 'lifeJackets', 'dispatchedJackets'], /(\d+)\s*(?:life\s*)?jackets?/i);
+  const food = pickNum(['extraFood', 'food', 'foodPackets', 'dispatchedFood'], /(\d+)\s*(?:food|rations?|packets?)/i);
+  const meds = pickNum(['extraMeds', 'meds', 'medicalKits', 'dispatchedMeds'], /(\d+)\s*(?:med(?:s|ical|icine)?(?:\s*kits?)?)/i);
+  const tents = pickNum(['extraTents', 'tents', 'dispatchedTents'], /(\d+)\s*(?:tents?|tarps?)/i);
+  return { boats, jackets, food, meds, tents };
+}
 
 /**
  * Global helper: Returns a Set of all closed and sealed area names (lowercase).
@@ -350,8 +371,18 @@ export const adminDb = {
     const warning = Number(riverData.warning) || (danger - 0.8);
     const isDanger = cur >= danger;
     const isWarning = !isDanger && cur >= warning;
+    const trend = riverData.trend || 'Steady';
     const barColor = riverData.barColor || (isDanger ? '#dc2626' : (isWarning ? '#f97316' : '#16a34a'));
     const status = riverData.status || (isDanger ? 'CRITICAL_BREACH' : (isWarning ? 'WARNING_WATCH' : 'SAFE_FLOW'));
+
+    let telemetryMod = null;
+    try {
+      telemetryMod = await import('../admin/riverTelemetryService.js');
+    } catch (e) {}
+
+    const computedSpark = riverData.spark || (telemetryMod && typeof telemetryMod.buildRiverSparkPath === 'function'
+      ? telemetryMod.buildRiverSparkPath(trend, cur, danger)
+      : '');
 
     const river = {
       id: riverData.id || String(riverData.name || 'river').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -364,11 +395,11 @@ export const adminDb = {
       danger,
       warning,
       unit: riverData.unit || 'm',
-      trend: riverData.trend || 'Steady',
+      trend,
       barColor,
       status,
       dischargeFormatted: riverData.dischargeFormatted || '',
-      spark: riverData.spark || '',
+      spark: computedSpark,
       isManualOverride: true,
       source: 'Admin Manual CWC Log',
       lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
@@ -387,9 +418,9 @@ export const adminDb = {
     }
 
     try {
-      const { riverTelemetryService } = await import('../admin/riverTelemetryService.js');
-      if (riverTelemetryService && typeof riverTelemetryService.invalidateBasinCache === 'function') {
-        riverTelemetryService.invalidateBasinCache();
+      const rSvc = telemetryMod && telemetryMod.riverTelemetryService;
+      if (rSvc && typeof rSvc.invalidateBasinCache === 'function') {
+        rSvc.invalidateBasinCache();
       }
     } catch (e) {}
 
@@ -417,21 +448,21 @@ export const authorityDb = {
           db.collection('auditlogs').find({}, { projection: { _id: 0 } }).toArray(),
         ]);
         const uniqueAllocs = [];
-        const seenVillageKeys = new Set();
+        const seenAllocIds = new Set();
         for (const a of (allocations || [])) {
           const vName = String(a.village || a.destination || '').trim().toLowerCase();
           if (a.isClosed || a.caseClosed || a.status === 'Operation Closed & Restocked' || closedSet.has(vName)) continue;
-          const dedupKey = vName || String(a.id || '');
-          if (dedupKey && seenVillageKeys.has(dedupKey)) continue;
-          if (dedupKey) seenVillageKeys.add(dedupKey);
+          const dedupKey = String(a.id || vName || '');
+          if (dedupKey && seenAllocIds.has(dedupKey)) continue;
+          if (dedupKey) seenAllocIds.add(dedupKey);
           uniqueAllocs.push(a);
         }
         cache.authority = {
           villages: [],
-          requests: (requests || []).filter(r => !r.isClosed && r.status !== 'Case Closed & Archived' && !closedSet.has(String(r.village || r.targetLocation || '').trim().toLowerCase())),
+          requests: (requests || []).filter(r => !r.isClosed && !r.isProcessed && r.status === 'Pending' && !closedSet.has(String(r.village || r.targetLocation || '').trim().toLowerCase())),
           allocations: uniqueAllocs,
-          coordinations: (coordinations || []).filter(c => !closedSet.has(String(c.operationLocation || c.sector || '').trim().toLowerCase())),
-          operations: operations || [],
+          coordinations: (coordinations || []).filter(c => !c.isClosed && !c.isCompleted && !closedSet.has(String(c.operationLocation || c.sector || '').trim().toLowerCase())),
+          operations: (operations || []).filter(o => !o.isClosed && !o.isCompleted && o.status !== 'Completed' && !closedSet.has(String(o.village || o.area || o.sector || '').trim().toLowerCase())),
           logs: logs || []
         };
       } catch (e) {
@@ -469,25 +500,32 @@ export const authorityDb = {
     if (!cache.authority.allocations) cache.authority.allocations = [];
     const destRaw = String(allocData.village || allocData.destination || '').trim();
     const destClean = destRaw.toLowerCase();
+    const parsedQty = parseResourceQuantities(allocData.summary, allocData);
+    const formatQtySummary = (b, j, f, m, t) =>
+      `${b} Boats, ${j} Jackets, ${f} Food, ${m} Meds${t ? `, ${t} Tents` : ''}`;
+
+    const isPendingOrder = (a) => a && !a.isClosed && !a.caseClosed && a.status !== 'Dispatched' && !a.dispatchedDate;
 
     let existing = cache.authority.allocations.find(a =>
-      !a.isClosed && !a.caseClosed && (
-        (destClean && a.village && a.village.trim().toLowerCase() === destClean) ||
-        (allocData.id && a.id === allocData.id)
+      isPendingOrder(a) && (
+        (allocData.id && a.id === allocData.id) ||
+        (!allocData.forceNew && !allocData.requestId && destClean && a.village && a.village.trim().toLowerCase() === destClean)
       )
     );
 
     const db = await getDatabase();
-    if (!existing && db && (destRaw || allocData.id)) {
+    if (!existing && db && (allocData.id || (!allocData.forceNew && !allocData.requestId && destRaw))) {
       try {
         const escaped = destRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const dbExisting = await db.collection('resourceallocations').findOne(
           {
             isClosed: { $ne: true },
             caseClosed: { $ne: true },
+            status: { $ne: 'Dispatched' },
+            dispatchedDate: { $exists: false },
             $or: [
-              ...(destRaw ? [{ village: { $regex: `^${escaped}$`, $options: 'i' } }] : []),
-              ...(allocData.id ? [{ id: allocData.id }] : [])
+              ...(allocData.id ? [{ id: allocData.id }] : []),
+              ...(!allocData.forceNew && !allocData.requestId && destRaw ? [{ village: { $regex: `^${escaped}$`, $options: 'i' } }] : [])
             ]
           },
           { projection: { _id: 0 } }
@@ -499,42 +537,50 @@ export const authorityDb = {
       } catch (e) {}
     }
 
+    const leadAgency = (allocData.leadAgency || allocData.agency || '').trim();
+    const leadOfficerName = (allocData.leadOfficerName || allocData.officerName || '').trim();
+    const leadOfficerId = (allocData.leadOfficerId || allocData.officerId || '').trim();
+    const leadOfficerContact = (allocData.leadOfficerContact || allocData.officerContact || '').trim();
+
     if (existing) {
-      // Merge counts if provided from extra requisition
-      const addBoats = Number(allocData.extraBoats || allocData.boats || 0);
-      const addJackets = Number(allocData.extraJackets || allocData.jackets || allocData.lifeJackets || 0);
-      const addFood = Number(allocData.extraFood || allocData.food || allocData.foodPackets || 0);
-      const addMeds = Number(allocData.extraMeds || allocData.meds || allocData.medicalKits || 0);
-      const addTents = Number(allocData.extraTents || allocData.tents || 0);
-
-      if (addBoats > 0 || addJackets > 0 || addFood > 0 || addMeds > 0 || addTents > 0) {
-        existing.boats = (Number(existing.boats) || 0) + addBoats;
-        existing.lifeJackets = (Number(existing.lifeJackets || existing.jackets) || 0) + addJackets;
-        existing.jackets = existing.lifeJackets;
-        existing.foodPackets = (Number(existing.foodPackets || existing.food) || 0) + addFood;
-        existing.food = existing.foodPackets;
-        existing.medicalKits = (Number(existing.medicalKits || existing.meds) || 0) + addMeds;
-        existing.meds = existing.medicalKits;
-        existing.tents = (Number(existing.tents) || 0) + addTents;
-        existing.summary = `${existing.boats} Boats, ${existing.jackets} Jackets, ${existing.food} Food, ${existing.meds} Meds${existing.tents ? ', ' + existing.tents + ' Tents' : ''}`;
+      if (allocData.mergeExtra) {
+        existing.boats = (Number(existing.boats) || 0) + parsedQty.boats;
+        existing.jackets = (Number(existing.jackets || existing.lifeJackets) || 0) + parsedQty.jackets;
+        existing.lifeJackets = existing.jackets;
+        existing.food = (Number(existing.food || existing.foodPackets) || 0) + parsedQty.food;
+        existing.foodPackets = existing.food;
+        existing.meds = (Number(existing.meds || existing.medicalKits) || 0) + parsedQty.meds;
+        existing.medicalKits = existing.meds;
+        existing.tents = (Number(existing.tents) || 0) + parsedQty.tents;
       } else {
-        existing.summary = allocData.summary || existing.summary;
+        existing.boats = parsedQty.boats;
+        existing.jackets = parsedQty.jackets;
+        existing.lifeJackets = parsedQty.jackets;
+        existing.food = parsedQty.food;
+        existing.foodPackets = parsedQty.food;
+        existing.meds = parsedQty.meds;
+        existing.medicalKits = parsedQty.meds;
+        existing.tents = parsedQty.tents;
       }
-
-      existing.godownStatus = allocData.godownStatus || 'Sent to Godown Manager • Awaiting Dispatch';
+      existing.summary = formatQtySummary(existing.boats, existing.jackets, existing.food, existing.meds, existing.tents);
+      existing.godownStatus = allocData.godownStatus || 'Approved by DDMA • Pending Godown Dispatch';
+      existing.status = existing.status || 'Pending';
       existing.timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
       if (allocData.vehicle) existing.vehicle = allocData.vehicle;
       if (allocData.driver) existing.driver = allocData.driver;
-      if (allocData.leadAgency) existing.leadAgency = allocData.leadAgency;
-      if (allocData.leadOfficerName) existing.leadOfficerName = allocData.leadOfficerName;
-      if (allocData.leadOfficerId) existing.leadOfficerId = allocData.leadOfficerId;
-      if (allocData.leadOfficerContact) existing.leadOfficerContact = allocData.leadOfficerContact;
+      if (leadAgency) existing.leadAgency = leadAgency;
+      if (leadOfficerName) existing.leadOfficerName = leadOfficerName;
+      if (leadOfficerId) existing.leadOfficerId = leadOfficerId;
+      if (leadOfficerContact) existing.leadOfficerContact = leadOfficerContact;
+      if (leadAgency || leadOfficerName) {
+        existing.escortOfficer = [leadAgency, leadOfficerName].filter(Boolean).join(' • ');
+      }
       if (!existing.timeline) existing.timeline = [];
       existing.timeline.unshift({
-        step: 'Allocation Order Adjusted & Merged',
+        step: 'Allocation Order Updated',
         time: 'Just now',
         status: 'done',
-        detail: `Emergency supplies updated by District Authority to: ${existing.summary}. Designated Escort: ${existing.leadAgency || 'NDRF'} ${existing.leadOfficerName || 'Lead Officer'} (${existing.leadOfficerId || 'ID'}).`
+        detail: `Supplies updated by DDMA: ${existing.summary}.${existing.leadOfficerName ? ` Assigned Officer: ${existing.leadAgency || ''} ${existing.leadOfficerName}` : ''}`
       });
 
       if (db) {
@@ -542,98 +588,137 @@ export const authorityDb = {
           await db.collection('resourceallocations').updateOne({ id: existing.id }, { $set: existing }, { upsert: true });
         } catch (e) {}
       }
+      if (leadAgency && leadOfficerName) {
+        await this.syncCoordinationForAllocation(existing);
+      }
       return existing;
     }
 
-    const leadAgency = allocData.leadAgency || allocData.agency || 'NDRF (1st Bn)';
-    const leadOfficerName = allocData.leadOfficerName || allocData.officerName || 'Inspector Rajesh Kalita';
-    const leadOfficerId = allocData.leadOfficerId || allocData.officerId || 'NDRF-1BN-842';
-    const leadOfficerContact = allocData.leadOfficerContact || allocData.officerContact || '+91 94350-12345';
+    const summaryText = (parsedQty.boats || parsedQty.jackets || parsedQty.food || parsedQty.meds || parsedQty.tents)
+      ? formatQtySummary(parsedQty.boats, parsedQty.jackets, parsedQty.food, parsedQty.meds, parsedQty.tents)
+      : (allocData.summary || '0 Boats, 0 Jackets, 0 Food, 0 Meds');
 
     const newAlloc = {
-      id: allocData.id || `ALC-${Math.floor(530 + Math.random() * 70)}`,
-      village: allocData.village || allocData.destination || 'Assigned Area',
-      summary: allocData.summary || 'Emergency Ration & Equipment Buffer',
+      id: allocData.id || `ALC-${Date.now().toString(36).slice(-5).toUpperCase()}`,
+      village: destRaw || 'Assigned Area',
+      boats: parsedQty.boats,
+      jackets: parsedQty.jackets,
+      lifeJackets: parsedQty.jackets,
+      food: parsedQty.food,
+      foodPackets: parsedQty.food,
+      meds: parsedQty.meds,
+      medicalKits: parsedQty.meds,
+      tents: parsedQty.tents,
+      summary: summaryText,
+      requestId: allocData.requestId || '',
+      requestedBy: allocData.requestedBy || '',
+      status: 'Pending',
       godownStatus: allocData.godownStatus || 'Sent to Godown Manager • Awaiting Dispatch',
       deliveryProgress: allocData.deliveryProgress || 25,
       assignedGodown: allocData.assignedGodown || 'Central Relief Godown',
-      vehicle: allocData.vehicle || 'Heavy Truck AS-01-EC-4210',
-      driver: allocData.driver || 'Rajesh Das (+91 98640-21943)',
-      escortOfficer: allocData.escortOfficer || `${leadAgency} ${leadOfficerName}`,
+      vehicle: allocData.vehicle || '',
+      driver: allocData.driver || '',
+      escortOfficer: [leadAgency, leadOfficerName].filter(Boolean).join(' • ') || 'Pending Escort Assignment',
       leadAgency,
       leadOfficerName,
       leadOfficerId,
       leadOfficerContact,
       timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      createdAt: new Date().toISOString(),
       timeline: [
-        { 
-          step: 'DDMA Allocation Approved', 
-          time: 'Just now', 
-          status: 'done', 
-          detail: `Direct allocation approved by Authority. Designated Handover Officer: ${leadAgency} - ${leadOfficerName} (Badge/ID: ${leadOfficerId}). Transmitted to Godown.` 
+        {
+          step: allocData.requestId ? `Approved Extra Requisition (${allocData.requestId})` : 'DDMA Allocation Approved',
+          time: 'Just now',
+          status: 'done',
+          detail: `Supplies: ${summaryText}.${leadOfficerName ? ` Assigned Officer: ${leadAgency} - ${leadOfficerName}${leadOfficerId ? ` (${leadOfficerId})` : ''}.` : ''} Transmitted to Godown.`
         },
-        { step: 'Stock Verification & Staging', time: 'In Progress', status: 'active', detail: 'Godown warehouse crew picking verified stock from storage racks.' },
-        { step: 'Vehicle Dispatch & Gate Pass', time: 'Pending', status: 'pending', detail: 'Pallets loading & security checkpoint clearance.' },
-        { step: 'Route Checkpoint Crossing', time: 'Pending', status: 'pending', detail: 'Transit via high-water bypass bridge towards destination.' },
-        { step: 'Camp Intake & Final Distribution', time: 'Pending', status: 'pending', detail: 'Handover to Ground Officer and receipt acknowledgement.' }
+        { step: 'Stock Verification & Dispatch', time: 'Pending', status: 'active', detail: 'Awaiting Godown stock verification & convoy dispatch.' },
+        { step: 'Camp Delivery Receipt', time: 'Pending', status: 'pending', detail: 'Awaiting Ground Officer physical verification.' }
       ]
     };
 
     cache.authority.allocations.unshift(newAlloc);
 
-    // Also auto-sync/log in NDRF & SDRF Multi-Agency Coordination records so it shows in NDRF/SDRF tab!
-    const coordRec = {
-      recordNumber: `COR-${Date.now().toString(36).toUpperCase()}`,
-      agency: leadAgency,
-      unitDesignation: `${leadAgency} Tactical Response Team`,
-      contactOfficer: `${leadOfficerName} (ID: ${leadOfficerId})`,
-      contactPhone: leadOfficerContact,
-      officialChannel: 'Official Encrypted Wireless Net / DEOC Hotline',
-      operationLocation: newAlloc.village,
-      assistanceRequested: `Lead Handover & Field Rescue (Allocated: ${newAlloc.summary})`,
-      teamStrength: 'Designated Field Handover Escort',
-      operationalStatus: 'Assigned & Deployed',
-      evacuatedCitizensCount: 'In Progress',
-      latestCoordinationBrief: `Assigned as Lead Response Officer for ${newAlloc.village}. Supplies: ${newAlloc.summary}. Badge: ${leadOfficerId}. Contact: ${leadOfficerContact}.`,
-      recordedByAuthority: 'District Disaster Management Authority (DDMA)',
-      updatedAt: new Date().toISOString()
-    };
-    if (!cache.authority.coordinations) cache.authority.coordinations = [];
-    const exIdx = cache.authority.coordinations.findIndex(c => 
-      (c.operationLocation && c.operationLocation.toLowerCase() === newAlloc.village.toLowerCase()) ||
-      (c.sector && c.sector.toLowerCase() === newAlloc.village.toLowerCase())
-    );
-    if (exIdx >= 0) {
-      cache.authority.coordinations[exIdx] = { ...cache.authority.coordinations[exIdx], ...coordRec };
-    } else {
-      cache.authority.coordinations.unshift(coordRec);
-    }
-
     if (db) {
       try {
-        await Promise.all([
-          db.collection('resourceallocations').insertOne({ ...newAlloc }),
-          db.collection('coordinationrecords').updateOne(
-            { operationLocation: newAlloc.village },
-            { $set: coordRec },
-            { upsert: true }
-          )
-        ]);
+        await db.collection('resourceallocations').insertOne({ ...newAlloc });
       } catch (e) {}
+    }
+    if (leadAgency && leadOfficerName) {
+      await this.syncCoordinationForAllocation(newAlloc);
     }
     return newAlloc;
   },
 
+  async syncCoordinationForAllocation(alloc) {
+    if (!alloc || !alloc.leadAgency || !alloc.leadOfficerName) return null;
+    const coordRec = {
+      id: `CORD-${alloc.id || Date.now().toString(36).toUpperCase()}`,
+      recordNumber: `COR-${alloc.id || Date.now().toString(36).toUpperCase()}`,
+      allocId: alloc.id,
+      requestId: alloc.requestId || '',
+      agency: alloc.leadAgency,
+      unitDesignation: `${alloc.leadAgency} Assigned Unit`,
+      sector: alloc.village,
+      operationLocation: alloc.village,
+      commander: alloc.leadOfficerName,
+      contactOfficer: alloc.leadOfficerId ? `${alloc.leadOfficerName} (ID: ${alloc.leadOfficerId})` : alloc.leadOfficerName,
+      officerId: alloc.leadOfficerId || '',
+      contact: alloc.leadOfficerContact || 'DEOC Channel',
+      contactPhone: alloc.leadOfficerContact || 'DEOC Channel',
+      assignedInventory: {
+        boats: Number(alloc.boats) || 0,
+        jackets: Number(alloc.jackets || alloc.lifeJackets) || 0,
+        food: Number(alloc.food || alloc.foodPackets) || 0,
+        meds: Number(alloc.meds || alloc.medicalKits) || 0,
+        tents: Number(alloc.tents) || 0,
+        summary: alloc.summary || ''
+      },
+      assistanceRequested: alloc.summary || '',
+      strength: `${alloc.leadAgency} Assigned Officer & Inventory`,
+      status: 'Assigned & Deployed',
+      operationalStatus: 'Assigned & Deployed',
+      update: `Assigned ${alloc.summary} to ${alloc.leadOfficerName} (${alloc.leadAgency}) for ${alloc.village}.`,
+      latestCoordinationBrief: `Assigned ${alloc.summary} to ${alloc.leadOfficerName} (${alloc.leadAgency}) for ${alloc.village}.`,
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      updatedAt: new Date().toISOString()
+    };
+    if (!cache.authority.coordinations) cache.authority.coordinations = [];
+    const exIdx = cache.authority.coordinations.findIndex(c => c.id === coordRec.id || (c.allocId && c.allocId === alloc.id));
+    if (exIdx >= 0) cache.authority.coordinations[exIdx] = coordRec;
+    else cache.authority.coordinations.unshift(coordRec);
+
+    const db = await getDatabase();
+    if (db) {
+      try {
+        await db.collection('coordinationrecords').updateOne(
+          { id: coordRec.id },
+          { $set: coordRec },
+          { upsert: true }
+        );
+      } catch (e) {}
+    }
+    return coordRec;
+  },
+
   async saveRequest(reqData) {
+    const parsedQty = parseResourceQuantities(reqData.items, reqData);
     const newReq = {
-      id: reqData.id || `REQ-${Math.floor(210 + Math.random() * 80)}`,
+      id: reqData.id || `REQ-${Date.now().toString(36).slice(-5).toUpperCase()}`,
       from: reqData.from || 'Field Relief Officer',
       village: reqData.village || 'Assigned Sector',
       items: reqData.items || 'Emergency Ration & Kits',
+      extraBoats: parsedQty.boats,
+      extraJackets: parsedQty.jackets,
+      extraFood: parsedQty.food,
+      extraMeds: parsedQty.meds,
+      extraTents: parsedQty.tents,
       urgency: reqData.urgency || 'High',
       status: reqData.status || 'Pending',
       reason: reqData.reason || 'Awaiting Authority Review',
-      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+      isProcessed: false,
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      createdAt: new Date().toISOString()
     };
     if (!cache.authority.requests) cache.authority.requests = [];
     cache.authority.requests.unshift(newReq);
@@ -647,50 +732,86 @@ export const authorityDb = {
     return newReq;
   },
 
-  async updateRequest(reqIdOrIndex, decision, reason) {
+  async updateRequest(reqIdOrIndex, decision, reason, assignDetails = {}) {
     if (!cache.authority.requests) cache.authority.requests = [];
+    const db = await getDatabase();
     let req = null;
     if (typeof reqIdOrIndex === 'number' && reqIdOrIndex >= 0 && cache.authority.requests[reqIdOrIndex]) {
       req = cache.authority.requests[reqIdOrIndex];
     } else {
       req = cache.authority.requests.find(r => r.id === reqIdOrIndex);
+      if (!req && db && reqIdOrIndex !== undefined && reqIdOrIndex !== null) {
+        try {
+          req = await db.collection('resourcerequests').findOne({ id: String(reqIdOrIndex) }, { projection: { _id: 0 } });
+        } catch (e) {}
+      }
     }
     if (!req) return null;
 
     req.status = decision;
+    req.isProcessed = true;
+    req.processedAt = new Date().toISOString();
     req.reason = reason || (decision === 'Approved' ? 'Approved by District Authority DDMA' : 'Rejected per inventory assessment');
 
+    let createdAlloc = null;
     if (decision === 'Approved') {
-      await this.saveAllocation({
+      const parsed = parseResourceQuantities(req.items, req);
+      createdAlloc = await this.saveAllocation({
         village: req.village,
         summary: req.items,
-        extraBoats: req.extraBoats || 0,
-        extraJackets: req.extraJackets || 0,
-        extraFood: req.extraFood || 0,
-        extraMeds: req.extraMeds || 0,
-        extraTents: req.extraTents || 0,
-        godownStatus: 'Sent to Godown Manager • Preparing Dispatch'
+        boats: parsed.boats,
+        jackets: parsed.jackets,
+        food: parsed.food,
+        meds: parsed.meds,
+        tents: parsed.tents,
+        requestId: req.id,
+        requestedBy: req.from || 'Ground Officer',
+        forceNew: true,
+        godownStatus: 'Approved by DDMA • Pending Godown Dispatch',
+        leadAgency: assignDetails.leadAgency || req.leadAgency || '',
+        leadOfficerName: assignDetails.leadOfficerName || req.leadOfficerName || '',
+        leadOfficerId: assignDetails.leadOfficerId || req.leadOfficerId || '',
+        leadOfficerContact: assignDetails.leadOfficerContact || req.leadOfficerContact || ''
       });
     }
 
-    const db = await getDatabase();
+    // Remove processed request from active queue so completed operation never reappears on reload
+    cache.authority.requests = cache.authority.requests.filter(r => r.id !== req.id);
+
     if (db) {
       try {
         await db.collection('resourcerequests').updateOne({ id: req.id }, { $set: req });
       } catch (e) {}
     }
-    return req;
+    await this.addLog({
+      actor: 'District Authority (DDMA)',
+      note: `${decision} request ${req.id} for ${req.village} (${req.items}).${createdAlloc ? ` Forwarded Allocation ${createdAlloc.id} to Godown.` : ''} Reason: ${req.reason}`
+    });
+    return { ...req, allocation: createdAlloc };
   },
 
   async saveCoordination(coordData) {
+    const parsedQty = parseResourceQuantities(coordData.inventorySummary || coordData.update || '', coordData);
+    const hasQty = parsedQty.boats || parsedQty.jackets || parsedQty.food || parsedQty.meds || parsedQty.tents;
     const record = {
-      id: coordData.id || `CORD-${Math.floor(105 + Math.random() * 90)}`,
-      agency: coordData.agency || 'NDRF (1st Bn)',
+      id: coordData.id || `CORD-${Date.now().toString(36).slice(-5).toUpperCase()}`,
+      agency: coordData.agency || 'NDRF',
       sector: coordData.sector || 'Assigned District Sector',
-      update: coordData.update || 'Emergency deployment recorded.',
-      commander: coordData.commander || 'Officer in Charge',
-      contact: coordData.contact || '+91 94350-12345',
-      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+      operationLocation: coordData.sector || 'Assigned District Sector',
+      update: coordData.update || 'Deployment update recorded.',
+      commander: coordData.commander || coordData.contactOfficer || 'Assigned Officer',
+      contactOfficer: coordData.commander || coordData.contactOfficer || 'Assigned Officer',
+      contact: coordData.contact || 'DEOC Channel',
+      contactPhone: coordData.contact || 'DEOC Channel',
+      strength: coordData.strength || '',
+      status: coordData.status || 'Deployed On Water',
+      operationalStatus: coordData.status || 'Deployed On Water',
+      assignedInventory: hasQty ? {
+        ...parsedQty,
+        summary: coordData.inventorySummary || `${parsedQty.boats} Boats, ${parsedQty.jackets} Jackets, ${parsedQty.food} Food, ${parsedQty.meds} Meds${parsedQty.tents ? `, ${parsedQty.tents} Tents` : ''}`
+      } : (coordData.assignedInventory || null),
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      updatedAt: new Date().toISOString()
     };
     if (!cache.authority.coordinations) cache.authority.coordinations = [];
     cache.authority.coordinations.unshift(record);
@@ -773,32 +894,52 @@ export const godownDb = {
     }
 
     // Merge ground-verified returns into godown returns so Godown Manager sees pending warehouse restock
+    const mergedRets = [...(cache.godown.returns || [])];
     if (groundReturns.length > 0) {
-      const mergedRets = [...(cache.godown.returns || [])];
       groundReturns.forEach(gr => {
+        if (gr.groundVerified === false || gr.isSubmittedByGround === false) return;
         const areaName = gr.area || gr.location || 'Assigned Area';
-        const existingIdx = mergedRets.findIndex(r => 
+        const existingIdx = mergedRets.findIndex(r =>
           (r.id && (r.id === gr.retId || r.id === gr.id)) ||
+          (r.retId && (r.retId === gr.retId || r.retId === gr.id)) ||
           (r.area && r.area.toLowerCase() === areaName.toLowerCase())
         );
+        const boatsG = Number(gr.boatsGood ?? 0);
+        const boatsD = Number(gr.boatsDamaged ?? 0);
+        const boatsM = Number(gr.boatsMissing ?? 0);
+        const jackG = Number(gr.jacketsGood ?? 0);
+        const jackD = Number(gr.jacketsDamaged ?? 0);
+        const jackM = Number(gr.jacketsMissing ?? 0);
+        const tentsG = Number(gr.tentsGood ?? 0);
+        const tentsD = Number(gr.tentsDamaged ?? 0);
+        const tentsM = Number(gr.tentsMissing ?? 0);
+        const totalG = gr.good !== undefined ? Number(gr.good) : (boatsG + jackG + tentsG);
+        const totalD = gr.damaged !== undefined ? Number(gr.damaged) : (boatsD + jackD + tentsD);
+        const totalM = gr.missing !== undefined ? Number(gr.missing) : (boatsM + jackM + tentsM);
+
         const mappedGr = {
           id: gr.retId || gr.id || `RET-${areaName.slice(0, 3).toUpperCase()}`,
           retId: gr.retId || gr.id,
+          allocId: gr.allocId || '',
           area: areaName,
           refNo: gr.refNo || 'DSP-2026',
           date: gr.time || 'Today',
-          boatsReturned: Number(gr.boatsGood ?? gr.good ?? 2),
-          boatsDamaged: Number(gr.boatsDamaged ?? gr.damaged ?? 1),
-          boatsMissing: Number(gr.boatsMissing ?? gr.missing ?? 0),
-          jacketsReturned: Number(gr.jacketsGood ?? 31),
-          jacketsDamaged: Number(gr.jacketsDamaged ?? 1),
-          jacketsMissing: Number(gr.jacketsMissing ?? 0),
-          good: Number(gr.good || ((gr.boatsGood || 2) + (gr.jacketsGood || 31))),
-          damaged: Number(gr.damaged || ((gr.boatsDamaged || 1) + (gr.jacketsDamaged || 1))),
-          missing: Number(gr.missing || 0),
-          returnedByOfficer: gr.officer || 'Bhaskar Jyoti Das (Ground Officer)',
-          officerId: 'GO-KAM-04',
+          boatsReturned: boatsG,
+          boatsDamaged: boatsD,
+          boatsMissing: boatsM,
+          jacketsReturned: jackG,
+          jacketsDamaged: jackD,
+          jacketsMissing: jackM,
+          tentsReturned: tentsG,
+          tentsDamaged: tentsD,
+          tentsMissing: tentsM,
+          good: totalG,
+          damaged: totalD,
+          missing: totalM,
+          returnedByOfficer: gr.officer || 'Ground Officer',
+          officerId: gr.officerId || '',
           groundVerified: true,
+          isSubmittedByGround: true,
           groundVerifiedAt: gr.time || 'Field Inspection Complete',
           godownVerified: Boolean(gr.godownVerified),
           warehouseRestocked: Boolean(gr.warehouseRestocked),
@@ -814,8 +955,8 @@ export const godownDb = {
           mergedRets.unshift(mappedGr);
         }
       });
-      cache.godown.returns = mergedRets.filter(r => !r.isClosed && r.status !== 'Case Closed & Archived' && !closedSet.has(String(r.area || r.location || '').trim().toLowerCase()));
     }
+    cache.godown.returns = mergedRets.filter(r => !r.isClosed && r.status !== 'Case Closed & Archived' && !closedSet.has(String(r.area || r.location || '').trim().toLowerCase()));
 
     // Map Authority allocations into Godown in real time (excluding closed cases)
     cache.godown.allocations = authAllocations.filter(a => !a.isClosed && !a.caseClosed && a.status !== 'Operation Closed & Restocked' && !closedSet.has(String(a.village || a.destination || '').trim().toLowerCase())).map(authAlloc => {
@@ -960,35 +1101,99 @@ export const godownDb = {
   async dispatchConvoy(dispatchData) {
     const allocId = dispatchData.allocId;
     const dest = dispatchData.dest;
-    const vehicle = dispatchData.vehicle || 'Heavy Truck AS-01-EC-4210';
-    const driver = dispatchData.driver || 'Rajesh Das (+91 98640-21943)';
+    const vehicle = dispatchData.vehicle || 'Heavy Truck';
+    const driver = dispatchData.driver || 'Assigned Driver';
     const refNo = `DSP-2026-${Math.floor(880 + Math.random() * 100)}`;
     const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
     const authState = await authorityDb.getState();
     const destClean = String(dest || '').trim().toLowerCase();
-    const targetAuth = (authState.allocations || []).find(a => 
-      (a.id && a.id === allocId) ||
-      (a.village && a.village.trim().toLowerCase() === destClean)
+    const targetAuth = (authState.allocations || []).find(a =>
+      (allocId && a.id === allocId) ||
+      (!allocId && a.village && a.village.trim().toLowerCase() === destClean)
     );
 
-    const providedSummary = dispatchData.providedSummary || (
-      (dispatchData.boats !== undefined || dispatchData.food !== undefined)
-        ? `${dispatchData.boats || 0} Boats, ${dispatchData.jackets || 0} Jackets, ${dispatchData.food || 0} Food, ${dispatchData.meds || 0} Meds`
-        : null
-    );
+    if (targetAuth && (targetAuth.status === 'Dispatched' || targetAuth.dispatchedDate)) {
+      return { success: false, status: 400, error: `Allocation ${targetAuth.id} is already dispatched (${targetAuth.refNo || 'Locked'}).` };
+    }
+
+    const reqQty = parseResourceQuantities(targetAuth?.summary || '', targetAuth || {});
+    const dispQty = {
+      boats: dispatchData.boats !== undefined ? Math.max(0, Number(dispatchData.boats) || 0) : reqQty.boats,
+      jackets: dispatchData.jackets !== undefined ? Math.max(0, Number(dispatchData.jackets) || 0) : reqQty.jackets,
+      food: dispatchData.food !== undefined ? Math.max(0, Number(dispatchData.food) || 0) : reqQty.food,
+      meds: dispatchData.meds !== undefined ? Math.max(0, Number(dispatchData.meds) || 0) : reqQty.meds
+    };
+
+    // Strict stock availability check across MongoDB/cache before allowing dispatch
+    const db = await getDatabase();
+    let invList = cache.godown?.inventory || [];
+    if (db) {
+      try {
+        invList = await db.collection('inventoryitems').find({}, { projection: { _id: 0 } }).toArray();
+        cache.godown.inventory = invList;
+      } catch (e) {}
+    }
+
+    const getAvail = (keywords) => invList.reduce((sum, item) => {
+      const cat = ((item.category || '') + ' ' + (item.name || '')).toLowerCase();
+      return keywords.some(k => cat.includes(k)) ? sum + Math.max(0, Number(item.available) || 0) : sum;
+    }, 0);
+
+    const checks = [
+      { label: 'Rescue Boats', req: reqQty.boats, disp: dispQty.boats, avail: getAvail(['boat']) },
+      { label: 'Life Jackets', req: reqQty.jackets, disp: dispQty.jackets, avail: getAvail(['jacket']) },
+      { label: 'Food Packets', req: reqQty.food, disp: dispQty.food, avail: getAvail(['food', 'ration']) },
+      { label: 'Medicine Kits', req: reqQty.meds, disp: dispQty.meds, avail: getAvail(['med', 'kit']) }
+    ];
+
+    for (const c of checks) {
+      if (c.avail < c.req) {
+        return {
+          success: false,
+          status: 400,
+          error: `Shortage detected for ${c.label}: required ${c.req}, available ${c.avail}. Replenish stock before dispatch.`
+        };
+      }
+      if (c.disp < c.req) {
+        return {
+          success: false,
+          status: 400,
+          error: `Cannot dispatch short quantity for ${c.label}: entered ${c.disp}, required ${c.req}.`
+        };
+      }
+      if (c.disp > c.avail) {
+        return {
+          success: false,
+          status: 400,
+          error: `Entered ${c.label} (${c.disp}) exceeds available warehouse stock (${c.avail}).`
+        };
+      }
+    }
+
+    const providedSummary = `${dispQty.boats} Boats, ${dispQty.jackets} Jackets, ${dispQty.food} Food, ${dispQty.meds} Meds`;
 
     if (targetAuth) {
+      targetAuth.status = 'Dispatched';
       targetAuth.godownStatus = `Dispatched (${refNo}) • En-Route`;
       targetAuth.deliveryProgress = 75;
       targetAuth.vehicle = vehicle;
       targetAuth.driver = driver;
       targetAuth.refNo = refNo;
       targetAuth.dispatchTime = nowTime;
-      if (providedSummary) targetAuth.summary = providedSummary;
+      targetAuth.dispatchedDate = new Date().toISOString();
+      targetAuth.reqBoats = reqQty.boats;
+      targetAuth.reqJackets = reqQty.jackets;
+      targetAuth.reqFood = reqQty.food;
+      targetAuth.reqMeds = reqQty.meds;
+      targetAuth.dispatchedBoats = dispQty.boats;
+      targetAuth.dispatchedJackets = dispQty.jackets;
+      targetAuth.dispatchedFood = dispQty.food;
+      targetAuth.dispatchedMeds = dispQty.meds;
+      targetAuth.summary = providedSummary;
 
-      const verifiedOfficer = dispatchData.verifiedOfficerName 
-        ? `${dispatchData.verifiedAgency || 'NDRF'} ${dispatchData.verifiedOfficerName} (ID: ${dispatchData.verifiedOfficerId || 'VERIFIED'})` 
+      const verifiedOfficer = dispatchData.verifiedOfficerName
+        ? `${dispatchData.verifiedAgency || 'NDRF'} ${dispatchData.verifiedOfficerName}${dispatchData.verifiedOfficerId ? ` (ID: ${dispatchData.verifiedOfficerId})` : ''}`
         : (targetAuth.escortOfficer || 'Escort Team');
       targetAuth.escortOfficer = verifiedOfficer;
       if (dispatchData.verifiedOfficerName) {
@@ -1002,10 +1207,9 @@ export const godownDb = {
         step: `Convoy Dispatched (${refNo})`,
         time: nowTime,
         status: 'done',
-        detail: `Gate-pass issued. Vehicle ${vehicle} departed with driver ${driver}. Verified Handover Officer: ${verifiedOfficer}. Resources Provided: ${providedSummary || targetAuth.summary}.`
+        detail: `Gate-pass issued. Vehicle ${vehicle} departed with driver ${driver}. Dispatched: ${providedSummary}.`
       });
 
-      const db = await getDatabase();
       if (db) {
         try {
           await db.collection('resourceallocations').updateOne({ id: targetAuth.id }, { $set: targetAuth });
@@ -1038,8 +1242,8 @@ export const godownDb = {
               const newAvail = Math.max(0, avail - take);
               await dbInstance.collection('inventoryitems').updateOne(
                 { _id: item._id },
-                { 
-                  $set: { 
+                {
+                  $set: {
                     available: newAvail,
                     condition: newAvail <= 0 ? 'Out of Stock' : (newAvail <= (item.minLimit || 10) ? 'Low Stock' : 'Good')
                   },
@@ -1053,12 +1257,11 @@ export const godownDb = {
         }
       }
 
-      // Also update in-memory cache
       if (cache.godown && cache.godown.inventory) {
         let remCache = Number(qty) || 0;
         for (const item of cache.godown.inventory) {
           if (remCache <= 0) break;
-          const isMatch = keywords.some(k => 
+          const isMatch = keywords.some(k =>
             (item.category && item.category.toLowerCase().includes(k.toLowerCase())) ||
             (item.name && item.name.toLowerCase().includes(k.toLowerCase()))
           );
@@ -1077,11 +1280,10 @@ export const godownDb = {
       }
     };
 
-    const db = await getDatabase();
-    if (dispatchData.boats) await deductResource(db, ['boat'], dispatchData.boats);
-    if (dispatchData.jackets) await deductResource(db, ['jacket'], dispatchData.jackets);
-    if (dispatchData.food) await deductResource(db, ['food', 'ration'], dispatchData.food);
-    if (dispatchData.meds) await deductResource(db, ['med', 'kit'], dispatchData.meds);
+    if (dispQty.boats) await deductResource(db, ['boat'], dispQty.boats);
+    if (dispQty.jackets) await deductResource(db, ['jacket'], dispQty.jackets);
+    if (dispQty.food) await deductResource(db, ['food', 'ration'], dispQty.food);
+    if (dispQty.meds) await deductResource(db, ['med', 'kit'], dispQty.meds);
 
     const movement = {
       time: `Today, ${nowTime}`,
@@ -1149,12 +1351,17 @@ export const godownDb = {
       jacketsReturned: Number(returnData.jacketsGood || 0),
       jacketsDamaged: Number(returnData.jacketsDamaged || 0),
       jacketsMissing: Number(returnData.jacketsMissing || 0),
+      tentsReturned: Number(returnData.tentsGood || 0),
       foodDistributed: Number(returnData.foodDistributed || 0),
       medsUsed: Number(returnData.medsUsed || 0),
-      returnedByOfficer: returnData.returnedByOfficer || 'NDRF / Field Escort',
-      officerId: returnData.officerId || 'OFF-ID',
-      conditionNotes: returnData.conditionNotes || 'Post-rescue inspection completed at godown intake bay',
-      verificationStatus: 'Pending Ground Officer Verification'
+      returnedByOfficer: returnData.returnedByOfficer || 'Field Escort',
+      officerId: returnData.officerId || '',
+      conditionNotes: returnData.conditionNotes || 'Logged at godown intake bay; pending Ground verification',
+      groundVerified: false,
+      godownVerified: false,
+      warehouseRestocked: false,
+      verificationStatus: 'Pending Ground Officer Verification',
+      status: 'Pending Ground Officer Verification'
     };
 
     if (!cache.godown.returns) cache.godown.returns = [];
@@ -1164,20 +1371,6 @@ export const godownDb = {
     if (db) {
       try {
         await db.collection('returnrecords').insertOne({ ...retRecord });
-
-        // Add back "Good" units to inventoryitems
-        if (retRecord.boatsReturned > 0) {
-          await db.collection('inventoryitems').updateOne(
-            { category: 'Rescue Boats' },
-            { $inc: { available: retRecord.boatsReturned, total: retRecord.boatsReturned } }
-          );
-        }
-        if (retRecord.jacketsReturned > 0) {
-          await db.collection('inventoryitems').updateOne(
-            { category: 'Life Jackets' },
-            { $inc: { available: retRecord.jacketsReturned, total: retRecord.jacketsReturned } }
-          );
-        }
       } catch (e) {}
     }
 
@@ -1187,102 +1380,148 @@ export const godownDb = {
   async verifyWarehouseRestock(verifyData) {
     const area = (verifyData.area || verifyData.destination || '').trim();
     const retId = verifyData.retId || verifyData.id;
-    const manager = verifyData.managerName || 'Rajesh Das (Warehouse Manager - WH-MIRZA)';
+    const manager = verifyData.managerName || 'Central Warehouse Manager';
     const verifiedTime = new Date().toLocaleDateString('en-IN') + ', ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
     const db = await getDatabase();
-    let restockDoc = null;
+    let gRet = null;
+    if (db) {
+      try {
+        const escaped = area.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        gRet = await db.collection('groundreturns').findOne({
+          $or: [
+            ...(retId ? [{ retId }, { id: retId }] : []),
+            ...(area ? [{ area: { $regex: `^${escaped}$`, $options: 'i' } }, { location: { $regex: `^${escaped}$`, $options: 'i' } }] : [])
+          ]
+        });
+      } catch (e) {}
+    } else if (cache.groundOfficer?.returns) {
+      gRet = cache.groundOfficer.returns.find(r =>
+        (retId && (r.retId === retId || r.id === retId)) ||
+        (area && ((r.area && r.area.toLowerCase() === area.toLowerCase()) || (r.location && r.location.toLowerCase() === area.toLowerCase())))
+      );
+    }
+
+    if (!gRet || gRet.groundVerified === false || gRet.isSubmittedByGround === false) {
+      return {
+        success: false,
+        status: 400,
+        error: 'Verification locked: Ground Officer must verify and submit field return quantities before Godown can restock.'
+      };
+    }
+
+    const boatsGood = Number(gRet.boatsGood ?? 0);
+    const jacketsGood = Number(gRet.jacketsGood ?? 0);
+    const tentsGood = Number(gRet.tentsGood ?? 0);
+    const boatsDamaged = Number(gRet.boatsDamaged ?? 0);
+    const jacketsDamaged = Number(gRet.jacketsDamaged ?? 0);
+    const tentsDamaged = Number(gRet.tentsDamaged ?? 0);
+    const totalGood = gRet.good !== undefined ? Number(gRet.good) : (boatsGood + jacketsGood + tentsGood);
+    const totalDamaged = gRet.damaged !== undefined ? Number(gRet.damaged) : (boatsDamaged + jacketsDamaged + tentsDamaged);
+    const totalMissing = Number(gRet.missing || 0);
+
+    const restockDoc = {
+      retId: retId || gRet.retId || gRet.id || `RET-${Date.now().toString(36).toUpperCase()}`,
+      id: retId || gRet.retId || gRet.id || `RET-${Date.now().toString(36).toUpperCase()}`,
+      area: area || gRet.location || gRet.area || 'Assigned Area',
+      date: verifiedTime,
+      boatsReturned: boatsGood,
+      jacketsReturned: jacketsGood,
+      tentsReturned: tentsGood,
+      boatsDamaged,
+      jacketsDamaged,
+      tentsDamaged,
+      good: totalGood,
+      damaged: totalDamaged,
+      missing: totalMissing,
+      returnedByOfficer: gRet.officer || 'Ground Officer',
+      verifiedByManager: manager,
+      groundVerified: true,
+      warehouseRestocked: true,
+      godownVerified: true,
+      verificationStatus: 'Verified & Restocked to Warehouse',
+      status: 'Verified & Restocked to Warehouse',
+      conditionNotes: `Physically verified & restocked by ${manager}: ${boatsGood} Boats, ${jacketsGood} Jackets, ${tentsGood} Tents.`
+    };
+
+    const restockInCache = (keywords, qty) => {
+      if (qty <= 0 || !cache.godown?.inventory) return;
+      const item = cache.godown.inventory.find(i =>
+        keywords.some(k => ((i.category || '') + ' ' + (i.name || '')).toLowerCase().includes(k))
+      );
+      if (item) {
+        item.available = (Number(item.available) || 0) + qty;
+        item.total = Math.max(Number(item.total) || 0, item.available);
+        item.condition = item.available <= (item.minLimit || 10) ? 'Low Stock' : 'Good';
+      }
+    };
+    restockInCache(['boat'], boatsGood);
+    restockInCache(['jacket'], jacketsGood);
+    restockInCache(['tent', 'tarp'], tentsGood);
+
+    if (!cache.godown.returns) cache.godown.returns = [];
+    const rIdx = cache.godown.returns.findIndex(r => r.id === restockDoc.id || (r.area && r.area.toLowerCase() === restockDoc.area.toLowerCase()));
+    if (rIdx >= 0) cache.godown.returns[rIdx] = { ...cache.godown.returns[rIdx], ...restockDoc };
+    else cache.godown.returns.unshift(restockDoc);
 
     if (db) {
       try {
-        // Find matching ground return record if exists
-        const gRet = await db.collection('groundreturns').findOne({
-          $or: [
-            { retId: retId },
-            { id: retId },
-            { area: { $regex: new RegExp(`^${area}$`, 'i') } },
-            { location: { $regex: new RegExp(`^${area}$`, 'i') } }
-          ]
-        });
-
-        const boatsGood = gRet ? Number(gRet.boatsGood ?? gRet.good ?? 2) : 2;
-        const jacketsGood = gRet ? Number(gRet.jacketsGood ?? 31) : 31;
-        const boatsDamaged = gRet ? Number(gRet.boatsDamaged ?? gRet.damaged ?? 1) : 1;
-        const jacketsDamaged = gRet ? Number(gRet.jacketsDamaged ?? 1) : 1;
-
-        restockDoc = {
-          retId: retId || gRet?.retId || `RET-${Date.now().toString(36).toUpperCase()}`,
-          id: retId || gRet?.retId || `RET-${Date.now().toString(36).toUpperCase()}`,
-          area: area || gRet?.location || 'Assigned Area',
-          date: verifiedTime,
-          boatsReturned: boatsGood,
-          jacketsReturned: jacketsGood,
-          boatsDamaged,
-          jacketsDamaged,
-          good: boatsGood + jacketsGood,
-          damaged: boatsDamaged + jacketsDamaged,
-          missing: Number(gRet?.missing || 0),
-          returnedByOfficer: gRet?.officer || 'Bhaskar Jyoti Das (Ground Officer)',
-          verifiedByManager: manager,
-          warehouseRestocked: true,
-          godownVerified: true,
-          verificationStatus: 'Verified & Restocked to Warehouse',
-          status: 'Verified & Restocked to Warehouse',
-          conditionNotes: `Physically inspected and restocked into warehouse inventory by ${manager}. Units returned: ${boatsGood} Boats, ${jacketsGood} Jackets.`
-        };
-
-        // 1. Update/insert returnrecords
         await db.collection('returnrecords').updateOne(
           { $or: [{ id: restockDoc.id }, { area: restockDoc.area }] },
           { $set: restockDoc },
           { upsert: true }
         );
 
-        // 2. Mark groundreturns as warehouse restocked
-        if (gRet) {
-          await db.collection('groundreturns').updateOne(
-            { _id: gRet._id },
-            { $set: { 
-              godownVerified: true, 
-              warehouseRestocked: true, 
-              verifiedByManager: manager, 
-              restockedAt: verifiedTime, 
-              status: 'Verified & Restocked to Warehouse' 
-            }}
-          );
-        }
+        await db.collection('groundreturns').updateOne(
+          { _id: gRet._id },
+          {
+            $set: {
+              godownVerified: true,
+              warehouseRestocked: true,
+              verifiedByManager: manager,
+              restockedAt: verifiedTime,
+              status: 'Verified & Restocked to Warehouse'
+            }
+          }
+        );
 
-        // 3. Restock inventory items in warehouse
-        if (boatsGood > 0) {
-          await db.collection('inventoryitems').updateOne(
-            { category: { $regex: /boat/i } },
-            { $inc: { available: boatsGood, total: boatsGood } }
-          );
-        }
-        if (jacketsGood > 0) {
-          await db.collection('inventoryitems').updateOne(
-            { category: { $regex: /jacket/i } },
-            { $inc: { available: jacketsGood, total: jacketsGood } }
-          );
-        }
+        const restockDbItem = async (regex, qty) => {
+          if (qty <= 0) return;
+          const doc = await db.collection('inventoryitems').findOne({ $or: [{ category: regex }, { name: regex }] });
+          if (doc) {
+            const newAvail = (Number(doc.available) || 0) + qty;
+            await db.collection('inventoryitems').updateOne(
+              { _id: doc._id },
+              {
+                $set: {
+                  available: newAvail,
+                  total: Math.max(Number(doc.total) || 0, newAvail),
+                  condition: newAvail <= (doc.minLimit || 10) ? 'Low Stock' : 'Good'
+                }
+              }
+            );
+          }
+        };
+        await restockDbItem(/boat/i, boatsGood);
+        await restockDbItem(/jacket/i, jacketsGood);
+        await restockDbItem(/tent|tarp/i, tentsGood);
 
-        // 4. Log warehouse movement
         const movement = {
           time: `Today, ${verifiedTime}`,
           type: 'RESTOCK IN',
-          item: `${boatsGood} Boats, ${jacketsGood} Life Jackets (Restocked from ${area})`,
-          party: `Field Escort: ${gRet?.officer || 'Ground Officer'}`,
-          note: `Restocked by ${manager} at Central Godown`
+          item: `${boatsGood} Boats, ${jacketsGood} Jackets, ${tentsGood} Tents (Restocked from ${restockDoc.area})`,
+          party: `Field Return: ${gRet.officer || 'Ground Officer'}`,
+          note: `Verified & restocked by ${manager}`
         };
         await db.collection('dispatchrecords').insertOne(movement);
 
-        // 5. Update resourceallocations timeline
+        const escaped = restockDoc.area.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         await db.collection('resourceallocations').updateMany(
-          { $or: [{ village: area }, { destination: area }] },
-          { 
-            $set: { 
-              postOpRestocked: true, 
-              godownVerifiedReturn: true, 
+          { $or: [{ village: { $regex: `^${escaped}$`, $options: 'i' } }, { destination: { $regex: `^${escaped}$`, $options: 'i' } }] },
+          {
+            $set: {
+              postOpRestocked: true,
+              godownVerifiedReturn: true,
               restockedAt: verifiedTime,
               restockedByManager: manager
             },
@@ -1291,7 +1530,7 @@ export const godownDb = {
                 step: 'Warehouse Intake & Physical Restock Complete',
                 time: 'Just now',
                 status: 'done',
-                detail: `Restocked by ${manager}. Verified Good: ${boatsGood} Boats, ${jacketsGood} Jackets added back to available inventory.`
+                detail: `Verified by ${manager}. Restocked Good: ${boatsGood} Boats, ${jacketsGood} Jackets, ${tentsGood} Tents.`
               }
             }
           }
@@ -1301,7 +1540,7 @@ export const godownDb = {
       }
     }
 
-    return restockDoc || { success: true, status: 'Verified & Restocked to Warehouse' };
+    return { success: true, ...restockDoc };
   }
 };
 
@@ -1400,78 +1639,51 @@ export const groundDb = {
       }
     });
 
-    // 3. Map real Godown Dispatches into Ground Officer Delivery Verifications
-    const dispatchedAllocations = authAllocations.filter(a => 
+    // 3. Map ONLY real Godown Dispatches into Ground Officer Delivery Verifications (Zero synthetic dispatches)
+    const dispatchedAllocations = authAllocations.filter(a =>
       a.status === 'Dispatched' ||
       String(a.godownStatus || '').toLowerCase().includes('dispatched') ||
       String(a.godownStatus || '').toLowerCase().includes('en-route') ||
-      (Boolean(a.refNo) && a.refNo !== '—' && a.refNo.startsWith('DSP-'))
+      Boolean(a.dispatchedDate) ||
+      (Boolean(a.refNo) && a.refNo !== '—' && String(a.refNo).startsWith('DSP-'))
     );
 
-    // Ensure all assigned sectors have corresponding delivery tracking
-    const allDeliveryDestinations = [...dispatchedAllocations];
-    areas.forEach((ar, aIdx) => {
-      const exists = allDeliveryDestinations.some(d => (d.village || d.destination || '').toLowerCase() === ar.village.toLowerCase());
-      if (!exists) {
-        allDeliveryDestinations.push({
-          id: `ALC-${600 + aIdx}`,
-          refNo: `DSP-2026-${710 + aIdx}`,
-          village: ar.village,
-          destination: ar.village,
-          status: 'Dispatched',
-          summary: ar.severity === 'Critical' ? '4 Boats, 45 Jackets, 400 Food, 60 Meds' : '2 Boats, 25 Jackets, 200 Food, 30 Meds',
-          boats: ar.severity === 'Critical' ? 4 : 2,
-          lifeJackets: ar.severity === 'Critical' ? 45 : 25,
-          foodPackets: ar.severity === 'Critical' ? 400 : 200,
-          medicalKits: ar.severity === 'Critical' ? 60 : 30,
-          vehicle: `Heavy Truck AS-01-EC-${4210 + aIdx} (6-Ton Swaraj)`,
-          driver: `Driver Sukumar Ray (+91 98640-2194${aIdx})`,
-          leadAgency: 'NDRF (1st Bn)',
-          leadOfficerName: 'Inspector Rajesh Kalita',
-          leadOfficerId: `NDRF-1BN-${840 + aIdx}`,
-          leadOfficerContact: '+91 94350-12345',
-          assignedGodown: 'Central Relief Godown Mirza',
-          assignedWarehouseOfficer: 'Rajesh Das (Warehouse Manager - WH-MIRZA)'
-        });
-      }
-    });
-
-    const deliveries = allDeliveryDestinations.map(a => {
+    const deliveries = dispatchedAllocations.map(a => {
       const dispatchId = a.refNo && a.refNo !== '—' ? a.refNo : (a.id || 'DSP-2026');
       const savedVerif = dbVerifications.find(v => v.dispatchId === dispatchId || v.allocId === a.id);
-      
-      // Strict real verification: ONLY verified if savedVerif has status === 'Verified'
-      const isVerified = Boolean(savedVerif && savedVerif.status === 'Verified');
-      // Ground clearance only valid if verified first AND ground officer explicitly cleared the situation
+
+      // Strict real verification: ONLY verified if savedVerif exists with status === 'Verified' or 'Discrepancy Flagged'
+      const isVerified = Boolean(savedVerif && (savedVerif.status === 'Verified' || savedVerif.status === 'Discrepancy Flagged'));
       const isCleared = Boolean(isVerified && (a.groundOfficerCleared === true || savedVerif?.groundOfficerCleared === true));
       const dest = (a.village || a.destination || 'Assigned Sector').trim();
 
       const matchedArea = areas.find(ar => ar.village.toLowerCase() === dest.toLowerCase()) || {
         village: dest,
-        block: a.block || 'Kamrup Rural Circle',
+        block: a.block || 'Assigned Circle',
         severity: a.severity || 'Critical',
         coords: a.coords || '26.1500° N, 91.5500° E',
-        pop: a.citizens || 2200
+        pop: a.citizens || 0
       };
 
-      const boatsReq = Number(a.boats) || 3;
-      const boatsDisp = Number(a.dispatchedBoats || a.boats) || 3;
-      const boatsRecv = isVerified ? Number(savedVerif?.boatsReceived ?? boatsDisp) : 0;
+      const parsed = parseResourceQuantities(a.summary || '', a);
+      const boatsReq = a.reqBoats !== undefined ? Number(a.reqBoats) : parsed.boats;
+      const boatsDisp = a.dispatchedBoats !== undefined ? Number(a.dispatchedBoats) : parsed.boats;
+      const boatsRecv = isVerified ? Number(savedVerif?.boatsReceived ?? 0) : 0;
       const boatsDmg = isVerified ? Number(savedVerif?.boatsDamaged ?? 0) : 0;
 
-      const jacketsReq = Number(a.lifeJackets) || 35;
-      const jacketsDisp = Number(a.dispatchedJackets || a.lifeJackets) || 33;
-      const jacketsRecv = isVerified ? Number(savedVerif?.jacketsReceived ?? jacketsDisp) : 0;
+      const jacketsReq = a.reqJackets !== undefined ? Number(a.reqJackets) : parsed.jackets;
+      const jacketsDisp = a.dispatchedJackets !== undefined ? Number(a.dispatchedJackets) : parsed.jackets;
+      const jacketsRecv = isVerified ? Number(savedVerif?.jacketsReceived ?? 0) : 0;
       const jacketsDmg = isVerified ? Number(savedVerif?.jacketsDamaged ?? 0) : 0;
 
-      const foodReq = Number(a.foodPackets) || 300;
-      const foodDisp = Number(a.dispatchedFood || a.foodPackets) || 264;
-      const foodRecv = isVerified ? Number(savedVerif?.foodReceived ?? foodDisp) : 0;
+      const foodReq = a.reqFood !== undefined ? Number(a.reqFood) : parsed.food;
+      const foodDisp = a.dispatchedFood !== undefined ? Number(a.dispatchedFood) : parsed.food;
+      const foodRecv = isVerified ? Number(savedVerif?.foodReceived ?? 0) : 0;
       const foodDmg = isVerified ? Number(savedVerif?.foodDamaged ?? 0) : 0;
 
-      const medsReq = Number(a.medicalKits) || 50;
-      const medsDisp = Number(a.dispatchedMeds || a.medicalKits) || 44;
-      const medsRecv = isVerified ? Number(savedVerif?.medsReceived ?? medsDisp) : 0;
+      const medsReq = a.reqMeds !== undefined ? Number(a.reqMeds) : parsed.meds;
+      const medsDisp = a.dispatchedMeds !== undefined ? Number(a.dispatchedMeds) : parsed.meds;
+      const medsRecv = isVerified ? Number(savedVerif?.medsReceived ?? 0) : 0;
       const medsDmg = isVerified ? Number(savedVerif?.medsDamaged ?? 0) : 0;
 
       const itemBreakdown = [
@@ -1482,79 +1694,78 @@ export const groundDb = {
       ];
 
       const isReadyForDistribution = Boolean(savedVerif?.readyForDistribution || a.readyForDistribution);
+      const totalShortage = itemBreakdown.reduce((s, it) => s + (Number(it.shortage) || 0), 0);
 
       return {
         dispatchId,
         allocId: a.id,
         destination: dest,
         sectorDetails: matchedArea,
-        resource: a.summary || 'Emergency Relief Buffer',
-        dispatched: a.summary || 'Consignment Dispatched',
+        resource: a.summary || `${boatsDisp} Boats, ${jacketsDisp} Jackets, ${foodDisp} Food, ${medsDisp} Meds`,
+        dispatched: `${boatsDisp} Boats, ${jacketsDisp} Jackets, ${foodDisp} Food, ${medsDisp} Meds`,
         received: isVerified ? (savedVerif?.received || `${boatsRecv} Boats, ${jacketsRecv} Jackets, ${foodRecv} Food, ${medsRecv} Meds`) : null,
-        damaged: isVerified ? Number(savedVerif?.damaged || (boatsDmg + jacketsDmg + foodDmg + medsDmg)) : 0,
-        shortage: isVerified ? Number(savedVerif?.shortage || 0) : 0,
+        damaged: isVerified ? Number(savedVerif?.damaged ?? (boatsDmg + jacketsDmg + foodDmg + medsDmg)) : 0,
+        shortage: isVerified ? Number(savedVerif?.shortage ?? totalShortage) : 0,
         status: isVerified ? savedVerif.status : 'Pending Verification',
-        remarks: savedVerif ? savedVerif.remarks : `Escort: ${a.leadOfficerName ? `${a.leadAgency || 'NDRF'} ${a.leadOfficerName}` : (a.driver || 'Field Convoy')}. Vehicle: ${a.vehicle || 'Relief Truck'}.`,
+        remarks: savedVerif ? savedVerif.remarks : `Vehicle: ${a.vehicle || 'Assigned Convoy'} • Driver: ${a.driver || 'Pending'}`,
         groundOfficerCleared: isCleared,
         reliefClearedForReturn: isCleared,
         readyForDistribution: isReadyForDistribution,
         distributionStatus: isReadyForDistribution ? 'Ready for Citizen Distribution & Field Deployed' : (isVerified ? 'Intake Verified - Ready to Distribute' : 'Awaiting Delivery Intake'),
         verifiedAt: isVerified ? (savedVerif?.verifiedAt || null) : null,
         verifiedBy: isVerified ? (savedVerif?.verifiedBy || null) : null,
-        
+
         involvedPersonnel: {
-          driver: a.driver || 'Rajesh Das (+91 98640-21943)',
-          vehicle: a.vehicle || 'Heavy Truck AS-01-EC-4210 (6-Ton Swaraj)',
-          ndrfEscort: `${a.leadAgency || 'NDRF (1st Bn)'} - ${a.leadOfficerName || 'Inspector Rajesh Kalita'} (ID: ${a.leadOfficerId || 'NDRF-1BN-842'})`,
-          ndrfContact: a.leadOfficerContact || '+91 94350-12345',
-          godownManager: a.assignedWarehouseOfficer || 'Rajesh Das (Warehouse Manager - WH-MIRZA)',
-          groundOfficer: 'Bhaskar Jyoti Das (Field Officer - GO-KAM-04)',
-          allocatingAuthority: 'Dr. A. K. Sharma (District Magistrate / DDMA Head)'
+          driver: a.driver || 'Pending',
+          vehicle: a.vehicle || 'Pending',
+          ndrfEscort: a.leadOfficerName ? `${a.leadAgency || 'NDRF'} - ${a.leadOfficerName}${a.leadOfficerId ? ` (${a.leadOfficerId})` : ''}` : (a.escortOfficer || 'Pending Escort'),
+          ndrfContact: a.leadOfficerContact || 'DEOC Channel',
+          godownManager: a.assignedWarehouseOfficer || 'Central Warehouse Manager',
+          groundOfficer: 'Bhaskar Jyoti Das (GO-KAM-04)',
+          allocatingAuthority: 'District Disaster Management Authority (DDMA)'
         },
-        
+
         evidenceRef: savedVerif?.evidenceRef || `EVD-${dispatchId}`,
         gatePassRef: a.refNo || dispatchId,
-        authorityOrderRef: a.id || 'ALC-565',
+        authorityOrderRef: a.id,
         itemBreakdown
       };
     });
 
-    // 4. Map real multi-agency coordination & operations for ALL 4 ASSIGNED SECTORS
+    // 4. Return Ops: only sectors/operations where Ground Return has NOT yet been submitted
+    const effectiveReturns = dbReturns.length > 0 ? dbReturns : (cache.groundOfficer?.returns || []);
     const operations = areas.map((ar, idx) => {
       const secName = ar.village;
-      const matchedCoord = authCoordinations.find(c => 
+      const matchedCoord = authCoordinations.find(c =>
         (c.operationLocation && c.operationLocation.toLowerCase() === secName.toLowerCase()) ||
         (c.sector && c.sector.toLowerCase() === secName.toLowerCase())
       );
-      const savedOp = dbOperations.find(o => 
+      const savedOp = dbOperations.find(o =>
         (o.location && o.location.toLowerCase() === secName.toLowerCase()) ||
         (matchedCoord && o.opId === matchedCoord.recordNumber)
       );
+      const savedRetForSec = effectiveReturns.find(r =>
+        (r.location && r.location.toLowerCase() === secName.toLowerCase()) ||
+        (r.area && r.area.toLowerCase() === secName.toLowerCase())
+      );
       const matchedDelivery = deliveries.find(d => d.destination.toLowerCase() === secName.toLowerCase());
-      const isSecCleared = Boolean(matchedDelivery?.groundOfficerCleared);
+      const returnSubmitted = Boolean(savedRetForSec && savedRetForSec.isSubmittedByGround !== false) || Boolean(savedOp?.returnSubmitted);
+      if (returnSubmitted) return null;
 
-      const opId = matchedCoord?.recordNumber || `COR-${secName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase()}-${100 + idx}`;
-      const agency = matchedCoord?.agency 
-        ? `${matchedCoord.agency} (${matchedCoord.unitDesignation || 'Tactical Team'})` 
-        : (idx % 2 === 0 ? 'NDRF (1st Bn Tactical Response Team)' : 'SDRF (Disaster Quick Response Unit)');
-      
-      const defaultRescued = ar.severity === 'Critical' ? 48 : 26;
-      const defaultStranded = isSecCleared ? 0 : (ar.severity === 'Critical' ? 15 : 6);
+      const isSecCleared = Boolean(matchedDelivery?.groundOfficerCleared || savedOp?.isCleared);
+      const opId = matchedCoord?.recordNumber || savedOp?.opId || `OP-${secName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase()}-${100 + idx}`;
+      const agency = matchedCoord?.agency || 'Field Response Team';
 
       const rawRescued = savedOp ? savedOp.rescued : matchedCoord?.evacuatedCitizensCount;
       const parsedRescued = Number(String(rawRescued || '').replace(/[^0-9]/g, ''));
-      const rescued = !isNaN(parsedRescued) && parsedRescued > 0 ? parsedRescued : defaultRescued;
+      const rescued = !isNaN(parsedRescued) ? parsedRescued : 0;
 
       const rawStranded = savedOp ? savedOp.stranded : matchedCoord?.strandedCitizensCount;
-      let stranded = defaultStranded;
-      if (isSecCleared) {
-        stranded = 0;
-      } else if (rawStranded !== undefined && rawStranded !== null && String(rawStranded).trim() !== '') {
-        const p = parseInt(String(rawStranded).replace(/[^0-9]/g, ''), 10);
-        if (!isNaN(p)) stranded = p;
-      }
+      const parsedStranded = parseInt(String(rawStranded || '').replace(/[^0-9]/g, ''), 10);
+      const stranded = isSecCleared ? 0 : (!isNaN(parsedStranded) ? parsedStranded : 0);
+
       const status = savedOp ? savedOp.status : (isSecCleared ? 'Situation Controlled & Cleared' : (matchedCoord?.operationalStatus || 'Active Operation'));
-      const notes = savedOp ? savedOp.notes : (matchedCoord?.latestCoordinationBrief || `Assigned as Lead Response Officer for ${secName}. Tactical search & rescue units active.`);
+      const notes = savedOp ? savedOp.notes : (matchedCoord?.latestCoordinationBrief || `Active sector watch for ${secName}.`);
 
       return {
         opId,
@@ -1565,121 +1776,85 @@ export const groundDb = {
         stranded,
         status,
         notes,
-        leadOfficer: matchedCoord?.contactOfficer || 'Inspector Rajesh Kalita (NDRF-1BN-842)',
-        contact: matchedCoord?.contactPhone || '+91 94350-12345',
-        boatsAssigned: matchedCoord?.boatsAssigned || 3,
-        citizensAtRisk: ar.pop || 2200,
-        isCleared: isSecCleared
+        leadOfficer: matchedCoord?.contactOfficer || matchedCoord?.commander || 'Assigned Field Team',
+        contact: matchedCoord?.contactPhone || matchedCoord?.contact || 'DEOC Channel',
+        boatsAssigned: matchedCoord?.boatsAssigned || matchedDelivery?.itemBreakdown?.[0]?.dispatched || 0,
+        citizensAtRisk: ar.pop || 0,
+        isCleared: isSecCleared,
+        returnSubmitted: false
       };
-    });
+    }).filter(Boolean);
 
-    // 5. Notifications: Fine-grained multi-agency notification stream
+    // 5. Real dynamic notifications from live DB alerts, pending deliveries, and active operations
     const notifications = [
-      {
-        id: 'notif-alert-01',
-        title: 'CRITICAL INUNDATION: Palashbari Riverside Ward 2 Embankment Breach Alert',
-        detail: 'Water level breached 4.2 ft above danger mark near Brahmaputra dyke. Immediate rescue craft and life jacket staging requested.',
-        priority: 'Critical',
-        agency: 'Admin GIS Command',
-        tag: 'tag-red',
+      ...alerts.slice(0, 4).map((al, i) => ({
+        id: al.id || `alert-${i}`,
+        title: `${al.severity ? al.severity.toUpperCase() + ': ' : ''}${al.title || al.location}`,
+        detail: al.desc || `Flood warning active at ${al.location}.`,
+        priority: al.severity === 'Critical' ? 'Critical' : 'High',
+        agency: 'District Admin Command',
+        tag: al.severity === 'Critical' ? 'tag-red' : 'tag-amber',
         icon: 'fa-triangle-exclamation',
-        sector: 'Palashbari Riverside Ward 2',
-        time: '12 mins ago',
-        action: 'Mandatory on-site intake verification & SOS status reporting.'
-      },
-      {
-        id: 'notif-alert-02',
-        title: 'RELIEF CONVOY EN-ROUTE: Central Godown Dispatched Gate-Pass DSP-2026-932',
-        detail: 'Truck AS-01-EC-4210 driven by Rajesh Das (+91 98640-21943) departed Mirza warehouse under armed NDRF 1st Bn escort with 3 Boats, 33 Jackets, 264 Food & 44 Meds.',
+        sector: al.location || 'Assigned Basin',
+        time: al.timestamp || 'Active',
+        action: 'Verify local readiness & shelter access.'
+      })),
+      ...deliveries.filter(d => d.status === 'Pending Verification').map(d => ({
+        id: `deliv-${d.dispatchId}`,
+        title: `CONVOY DISPATCHED: ${d.dispatchId} → ${d.destination}`,
+        detail: `Supplies dispatched from Godown: ${d.dispatched}. Vehicle: ${d.involvedPersonnel?.vehicle || 'Assigned Truck'}.`,
         priority: 'High',
-        agency: 'Central Godown Mirza',
+        agency: 'Central Godown',
         tag: 'tag-blue',
         icon: 'fa-truck-fast',
-        sector: 'Nirmali',
-        time: '34 mins ago',
-        action: 'Inspect vehicle seal, count item-wise crates, and sign digital delivery receipt.'
-      },
-      {
-        id: 'notif-alert-03',
-        title: 'RESCUE MILESTONE: 48 Evacuees Safely Transported to Relief Camp',
-        detail: 'NDRF Tactical Team Alpha under Inspector Rajesh Kalita completed 6 boat runs in Flood Sector. 15 stranded citizens remaining on rooftop shelters.',
-        priority: 'High',
-        agency: 'NDRF Field Command',
-        tag: 'tag-teal',
-        icon: 'fa-life-ring',
-        sector: 'Flood Sector',
-        time: '1 hour ago',
-        action: 'Coordinate medical triage and prepare relief ration distribution.'
-      },
-      {
-        id: 'notif-alert-04',
-        title: 'DDMA EXECUTIVE DIRECTIVE: 100% Mandatory Physical Waybill Cross-Audit',
-        detail: 'District Magistrate issued strict directive: Any variance between Godown gate-pass and physical ground receipt will be automatically escalated to State DEOC Monitoring Officer.',
-        priority: 'Normal',
-        agency: 'DDMA Authority',
-        tag: 'tag-indigo',
-        icon: 'fa-scale-balanced',
-        sector: 'All Assigned Sectors',
-        time: '2 hours ago',
-        action: 'Ensure zero missing records; upload photo evidence of physical waybill.'
-      },
-      {
-        id: 'notif-alert-05',
-        title: 'POST-OPERATION RETURN PROTOCOL: Equipment Inspection Guard Active',
-        detail: 'Godown return intake portal will only unlock once Ground Officer confirms situation under control and submits itemized condition report (Good vs Damaged vs Missing).',
-        priority: 'Normal',
-        agency: 'State DEOC Monitoring',
-        tag: 'tag-amber',
-        icon: 'fa-rotate-left',
-        sector: 'Field Operations',
-        time: '3 hours ago',
-        action: 'Release equipment after flood water recedes.'
-      }
+        sector: d.destination,
+        time: 'En-Route',
+        action: 'Count physical delivery intake upon arrival.'
+      }))
     ];
 
-    // 6. Returns from Godown and Ground verifications with Sector-wise Dual Verification Guard
-    const returns = areas.map((ar, idx) => {
-      const secName = ar.village;
+    // 6. Real Ground-Submitted Returns ONLY (Zero pre-filled fake numbers!)
+    const closedSet = await getClosedAreasSet();
+    const submittedDbReturns = (dbReturns.length > 0 ? dbReturns : (cache.groundOfficer.returns || [])).filter(r =>
+      r && (r.isSubmittedByGround !== false || r.groundVerified === true)
+    );
+
+    const returns = submittedDbReturns.map((savedRet, idx) => {
+      const secName = savedRet.area || savedRet.location || 'Assigned Sector';
       const matchedDelivery = deliveries.find(d => d.destination.toLowerCase() === secName.toLowerCase());
-      const isVerified = matchedDelivery ? matchedDelivery.status === 'Verified' : false;
-      const isCleared = matchedDelivery ? Boolean(matchedDelivery.groundOfficerCleared) : false;
-      const canReturn = true; // Ground Officer is authorized to audit & log return equipment condition at any time
+      const boatsDisp = Number(savedRet.boatsDispatched ?? (matchedDelivery?.itemBreakdown?.[0]?.dispatched || 0));
+      const jacketsDisp = Number(savedRet.jacketsDispatched ?? (matchedDelivery?.itemBreakdown?.[1]?.dispatched || 0));
+      const tentsDisp = Number(savedRet.tentsDispatched ?? 0);
 
-      const savedRet = dbReturns.find(r => 
-        (r.location && r.location.toLowerCase() === secName.toLowerCase()) || 
-        (r.area && r.area.toLowerCase() === secName.toLowerCase())
-      );
+      const boatsGood = Number(savedRet.boatsGood ?? 0);
+      const boatsDmg = Number(savedRet.boatsDamaged ?? 0);
+      const boatsMiss = Number(savedRet.boatsMissing ?? 0);
 
-      const boatsDisp = matchedDelivery ? (matchedDelivery.itemBreakdown?.[0]?.dispatched || 3) : 3;
-      const jacketsDisp = matchedDelivery ? (matchedDelivery.itemBreakdown?.[1]?.dispatched || 33) : 33;
-      const tentsDisp = 12;
+      const jacketsGood = Number(savedRet.jacketsGood ?? 0);
+      const jacketsDmg = Number(savedRet.jacketsDamaged ?? 0);
+      const jacketsMiss = Number(savedRet.jacketsMissing ?? 0);
 
-      const boatsGood = savedRet ? Number(savedRet.boatsGood ?? savedRet.good ?? Math.max(1, boatsDisp - 1)) : Math.max(1, boatsDisp - 1);
-      const boatsDmg = savedRet ? Number(savedRet.boatsDamaged ?? savedRet.damaged ?? 1) : 1;
-      const boatsMiss = savedRet ? Number(savedRet.boatsMissing ?? 0) : 0;
-
-      const jacketsGood = savedRet ? Number(savedRet.jacketsGood ?? Math.max(1, jacketsDisp - 2)) : Math.max(1, jacketsDisp - 2);
-      const jacketsDmg = savedRet ? Number(savedRet.jacketsDamaged ?? 1) : 1;
-      const jacketsMiss = savedRet ? Number(savedRet.jacketsMissing ?? 1) : 1;
-
-      const tentsGood = savedRet ? Number(savedRet.tentsGood ?? 11) : 11;
-      const tentsDmg = savedRet ? Number(savedRet.tentsDamaged ?? 1) : 1;
-      const tentsMiss = savedRet ? Number(savedRet.tentsMissing ?? 0) : 0;
+      const tentsGood = Number(savedRet.tentsGood ?? 0);
+      const tentsDmg = Number(savedRet.tentsDamaged ?? 0);
+      const tentsMiss = Number(savedRet.tentsMissing ?? 0);
 
       const items = [
-        { name: 'Inflatable Rescue Boats', category: 'Rescue Craft', dispatched: boatsDisp, good: boatsGood, damaged: boatsDmg, missing: boatsMiss, status: savedRet ? 'Ground Verified' : (isCleared ? 'Field Inspected' : 'Ready for Return Handover') },
-        { name: 'Life Jackets (SOLAS)', category: 'Safety Buoyancy', dispatched: jacketsDisp, good: jacketsGood, damaged: jacketsDmg, missing: jacketsMiss, status: savedRet ? 'Ground Verified' : (isCleared ? 'Field Inspected' : 'Ready for Return Handover') },
-        { name: 'Relief Tents & Stretchers', category: 'Camp Shelter', dispatched: tentsDisp, good: tentsGood, damaged: tentsDmg, missing: tentsMiss, status: savedRet ? 'Ground Verified' : (isCleared ? 'Field Inspected' : 'Ready for Return Handover') }
+        { name: 'Inflatable Rescue Boats', category: 'Rescue Craft', dispatched: boatsDisp, good: boatsGood, damaged: boatsDmg, missing: boatsMiss, status: savedRet.warehouseRestocked ? 'Restocked at Godown' : 'Ground Verified' },
+        { name: 'Life Jackets (SOLAS)', category: 'Safety Buoyancy', dispatched: jacketsDisp, good: jacketsGood, damaged: jacketsDmg, missing: jacketsMiss, status: savedRet.warehouseRestocked ? 'Restocked at Godown' : 'Ground Verified' },
+        { name: 'Relief Tents & Stretchers', category: 'Camp Shelter', dispatched: tentsDisp, good: tentsGood, damaged: tentsDmg, missing: tentsMiss, status: savedRet.warehouseRestocked ? 'Restocked at Godown' : 'Ground Verified' }
       ];
 
       return {
-        retId: savedRet?.retId || `RET-2026-0${idx + 1}`,
-        item: `Relief Consignment Equipment (${secName})`,
+        retId: savedRet.retId || savedRet.id || `RET-${idx + 1}`,
+        item: savedRet.item || `Relief Consignment Equipment (${secName})`,
         location: secName,
         area: secName,
         good: boatsGood + jacketsGood + tentsGood,
         damaged: boatsDmg + jacketsDmg + tentsDmg,
         missing: boatsMiss + jacketsMiss + tentsMiss,
+        boatsDispatched: boatsDisp,
+        jacketsDispatched: jacketsDisp,
+        tentsDispatched: tentsDisp,
         boatsGood,
         boatsDamaged: boatsDmg,
         boatsMissing: boatsMiss,
@@ -1689,27 +1864,22 @@ export const groundDb = {
         tentsGood,
         tentsDamaged: tentsDmg,
         tentsMissing: tentsMiss,
-        remarks: savedRet ? savedRet.remarks : (isCleared ? 'Ground rescue operations completed; floodwaters receded. Equipment physically inspected at field relief depot.' : 'Field relief operations active. Equipment inspected and ready for Central Godown return handover.'),
-        time: savedRet?.time || 'Today',
-        canReturnInput: true,
-        isVerified,
-        isCleared,
-        isSubmittedByGround: Boolean(savedRet),
-        groundVerified: Boolean(savedRet || isCleared),
-        godownVerified: Boolean(savedRet?.godownVerified),
-        warehouseRestocked: Boolean(savedRet?.warehouseRestocked),
-        lockReason: null,
-        groundOfficer: savedRet?.officer || 'Bhaskar Jyoti Das (GO-KAM-04)',
-        godownOfficer: savedRet?.verifiedByManager || 'Rajesh Das (WH-MIRZA)',
+        remarks: savedRet.remarks || '',
+        time: savedRet.time || 'Submitted',
+        isSubmittedByGround: true,
+        groundVerified: true,
+        godownVerified: Boolean(savedRet.godownVerified),
+        warehouseRestocked: Boolean(savedRet.warehouseRestocked),
+        groundOfficer: savedRet.officer || 'Bhaskar Jyoti Das (GO-KAM-04)',
+        godownOfficer: savedRet.verifiedByManager || '',
         items
       };
     });
 
     // Exclude closed sectors from active operational tabs
-    const closedSet = await getClosedAreasSet();
     const activeAreas = areas.filter(a => !a.isClosed && a.status !== 'Closed / Recovered' && !closedSet.has(String(a.village || '').trim().toLowerCase()));
     const activeDeliveries = deliveries.filter(d => !d.isClosed && d.status !== 'Case Closed & Restocked' && !closedSet.has(String(d.destination || d.village || '').trim().toLowerCase()));
-    const activeOperations = operations.filter(o => !o.isClosed && o.status !== 'Operation Closed & Demobilized' && !closedSet.has(String(o.location || o.sector || '').trim().toLowerCase()));
+    const activeOperations = operations.filter(o => !o.isClosed && !o.returnSubmitted && o.status !== 'Operation Closed & Demobilized' && !closedSet.has(String(o.location || o.sector || '').trim().toLowerCase()));
     const activeReturns = returns.filter(r => !r.isClosed && r.status !== 'Closed & Restocked in Central Godown' && !closedSet.has(String(r.area || r.location || '').trim().toLowerCase()));
 
     cache.groundOfficer = {
@@ -1735,6 +1905,15 @@ export const groundDb = {
     const allocId = verifyData.allocId;
     const received = verifyData.received;
     const damaged = Number(verifyData.damaged) || 0;
+    const counts = verifyData.itemCounts || {};
+    const boatsReceived = Number(counts.boatsRecv ?? verifyData.boatsReceived ?? 0);
+    const boatsDamaged = Number(counts.boatsDmg ?? verifyData.boatsDamaged ?? 0);
+    const jacketsReceived = Number(counts.jacketsRecv ?? verifyData.jacketsReceived ?? 0);
+    const jacketsDamaged = Number(counts.jacketsDmg ?? verifyData.jacketsDamaged ?? 0);
+    const foodReceived = Number(counts.foodRecv ?? verifyData.foodReceived ?? 0);
+    const foodDamaged = Number(counts.foodDmg ?? verifyData.foodDamaged ?? 0);
+    const medsReceived = Number(counts.medsRecv ?? verifyData.medsReceived ?? 0);
+    const medsDamaged = Number(counts.medsDmg ?? verifyData.medsDamaged ?? 0);
     const shortage = Number(verifyData.shortage) || 0;
     const remarks = verifyData.remarks || 'Physical delivery verified by Ground Officer.';
     const verifiedBy = verifyData.verifiedBy || 'Bhaskar Jyoti Das (GO-KAM-04)';
@@ -1748,6 +1927,15 @@ export const groundDb = {
       received,
       damaged,
       shortage,
+      boatsReceived,
+      boatsDamaged,
+      jacketsReceived,
+      jacketsDamaged,
+      foodReceived,
+      foodDamaged,
+      medsReceived,
+      medsDamaged,
+      evidenceRef: verifyData.evidenceRef || `EVD-${dispatchId}`,
       status,
       remarks: `[${verifiedBy}] ${remarks}`,
       verifiedBy,
@@ -1767,8 +1955,14 @@ export const groundDb = {
         if (allocId || dispatchId) {
           await db.collection('resourceallocations').updateOne(
             { $or: [{ id: allocId }, { refNo: dispatchId }] },
-            { 
-              $set: { physicalDeliveryStatus: status },
+            {
+              $set: {
+                physicalDeliveryStatus: status,
+                boatsReceived,
+                jacketsReceived,
+                foodReceived,
+                medsReceived
+              },
               $push: {
                 timeline: {
                   step: `Ground Delivery Verified (${status})`,
@@ -2033,20 +2227,48 @@ export const groundDb = {
   },
 
   async submitReturnVerification(returnData) {
-    const loc = returnData.location || returnData.area || 'Assigned Sector';
-    const boatsGood = Number(returnData.boatsGood ?? returnData.good ?? 2);
-    const jacketsGood = Number(returnData.jacketsGood ?? 31);
-    const tentsGood = Number(returnData.tentsGood ?? 11);
-    const boatsDamaged = Number(returnData.boatsDamaged ?? returnData.damaged ?? 1);
-    const jacketsDamaged = Number(returnData.jacketsDamaged ?? 1);
-    const tentsDamaged = Number(returnData.tentsDamaged ?? 1);
-    const boatsMissing = Number(returnData.boatsMissing ?? 0);
-    const jacketsMissing = Number(returnData.jacketsMissing ?? 0);
-    const tentsMissing = Number(returnData.tentsMissing ?? 0);
+    const loc = (returnData.location || returnData.area || '').trim();
+    if (!loc) {
+      return { success: false, status: 400, error: 'Location/sector is required to submit return.' };
+    }
+    const boatsGood = Math.max(0, Number(returnData.boatsGood ?? 0));
+    const jacketsGood = Math.max(0, Number(returnData.jacketsGood ?? 0));
+    const tentsGood = Math.max(0, Number(returnData.tentsGood ?? 0));
+    const boatsDamaged = Math.max(0, Number(returnData.boatsDamaged ?? 0));
+    const jacketsDamaged = Math.max(0, Number(returnData.jacketsDamaged ?? 0));
+    const tentsDamaged = Math.max(0, Number(returnData.tentsDamaged ?? 0));
+    const boatsMissing = Math.max(0, Number(returnData.boatsMissing ?? 0));
+    const jacketsMissing = Math.max(0, Number(returnData.jacketsMissing ?? 0));
+    const tentsMissing = Math.max(0, Number(returnData.tentsMissing ?? 0));
 
     const totalGood = boatsGood + jacketsGood + tentsGood;
     const totalDamaged = boatsDamaged + jacketsDamaged + tentsDamaged;
     const totalMissing = boatsMissing + jacketsMissing + tentsMissing;
+    const totalEntered = totalGood + totalDamaged + totalMissing;
+
+    if (totalEntered <= 0) {
+      return { success: false, status: 400, error: 'Please enter valid return quantities before submitting.' };
+    }
+
+    // Resolve actual dispatched quantities for this sector so Returns tab shows exact Dispatched vs Returned
+    const db = await getDatabase();
+    let boatsDispatched = Number(returnData.boatsDispatched ?? 0);
+    let jacketsDispatched = Number(returnData.jacketsDispatched ?? 0);
+    let tentsDispatched = Number(returnData.tentsDispatched ?? 0);
+    if (db && (!boatsDispatched && !jacketsDispatched)) {
+      try {
+        const escaped = loc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const alloc = await db.collection('resourceallocations').findOne({
+          $or: [{ village: { $regex: `^${escaped}$`, $options: 'i' } }, { destination: { $regex: `^${escaped}$`, $options: 'i' } }]
+        });
+        if (alloc) {
+          const parsed = parseResourceQuantities(alloc.summary || '', alloc);
+          boatsDispatched = Number(alloc.dispatchedBoats ?? parsed.boats ?? 0);
+          jacketsDispatched = Number(alloc.dispatchedJackets ?? parsed.jackets ?? 0);
+          tentsDispatched = Number(alloc.tents ?? parsed.tents ?? 0);
+        }
+      } catch (e) {}
+    }
 
     const record = {
       retId: returnData.retId || `RET-${Date.now().toString(36).toUpperCase()}`,
@@ -2057,6 +2279,9 @@ export const groundDb = {
       good: totalGood,
       damaged: totalDamaged,
       missing: totalMissing,
+      boatsDispatched,
+      jacketsDispatched,
+      tentsDispatched,
       boatsGood,
       boatsDamaged,
       boatsMissing,
@@ -2066,63 +2291,68 @@ export const groundDb = {
       tentsGood,
       tentsDamaged,
       tentsMissing,
+      isSubmittedByGround: true,
+      returnSubmitted: true,
       groundVerified: true,
       godownVerified: false,
       warehouseRestocked: false,
-      status: 'Verified by Ground Field Officer - Awaiting Warehouse Restock',
-      remarks: returnData.remarks || 'Field condition verified on ground; released for warehouse return.',
+      status: 'Verified by Ground Officer - Awaiting Warehouse Restock',
+      remarks: (returnData.remarks || '').trim() || 'Field condition verified on ground; released for warehouse return.',
       officer: returnData.officer || 'Bhaskar Jyoti Das (GO-KAM-04)',
       time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
       createdAt: new Date().toISOString()
     };
 
-    const db = await getDatabase();
     if (db) {
       try {
+        const escaped = loc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         await db.collection('groundreturns').updateOne(
-          { $or: [{ retId: record.retId }, { location: loc }, { area: loc }] },
+          { $or: [{ retId: record.retId }, { location: { $regex: `^${escaped}$`, $options: 'i' } }, { area: { $regex: `^${escaped}$`, $options: 'i' } }] },
           { $set: record },
           { upsert: true }
         );
 
-        // Also update linked resource allocation
-        if (loc) {
-          await db.collection('resourceallocations').updateMany(
-            { $or: [{ village: loc }, { destination: loc }] },
-            { 
-              $set: { 
-                reliefClearedForReturn: true, 
-                groundOfficerCleared: true,
-                groundReturnVerified: true,
-                groundReturnId: record.retId
-              },
-              $push: {
-                timeline: {
-                  step: 'Field Return Physical Verification Complete',
-                  time: 'Just now',
-                  status: 'done',
-                  detail: `Physically inspected by ${record.officer}. Good: ${totalGood}, Damaged: ${totalDamaged}, Missing: ${totalMissing}. Remarks: ${record.remarks}`
-                }
+        await db.collection('groundoperations').updateMany(
+          { location: { $regex: `^${escaped}$`, $options: 'i' } },
+          { $set: { returnSubmitted: true, isCleared: true, status: 'Return Submitted & Cleared' } }
+        );
+
+        await db.collection('resourceallocations').updateMany(
+          { $or: [{ village: { $regex: `^${escaped}$`, $options: 'i' } }, { destination: { $regex: `^${escaped}$`, $options: 'i' } }] },
+          {
+            $set: {
+              reliefClearedForReturn: true,
+              groundOfficerCleared: true,
+              groundReturnVerified: true,
+              groundReturnId: record.retId
+            },
+            $push: {
+              timeline: {
+                step: 'Field Return Physical Verification Complete',
+                time: 'Just now',
+                status: 'done',
+                detail: `Inspected by ${record.officer}. Good: ${totalGood}, Damaged: ${totalDamaged}, Missing: ${totalMissing}.`
               }
             }
-          );
-        }
+          }
+        );
       } catch (e) {
         console.warn('submitReturnVerification MongoDB write notice:', e.message);
       }
     }
 
-    if (cache.groundOfficer && cache.groundOfficer.returns) {
-      const existing = cache.groundOfficer.returns.find(r => r.location === loc || r.area === loc);
-      if (existing) {
-        Object.assign(existing, record, {
-          canReturnInput: true,
-          groundVerified: true
-        });
-      }
+    if (!cache.groundOfficer) cache.groundOfficer = { areas: [], deliveries: [], fieldReports: [], operations: [], returns: [], notifications: [] };
+    if (!cache.groundOfficer.returns) cache.groundOfficer.returns = [];
+    const exRetIdx = cache.groundOfficer.returns.findIndex(r => (r.location || r.area || '').toLowerCase() === loc.toLowerCase());
+    if (exRetIdx >= 0) cache.groundOfficer.returns[exRetIdx] = { ...cache.groundOfficer.returns[exRetIdx], ...record };
+    else cache.groundOfficer.returns.unshift(record);
+
+    // Immediately remove submitted sector from Return Ops cache so it never lingers on UI
+    if (Array.isArray(cache.groundOfficer.operations)) {
+      cache.groundOfficer.operations = cache.groundOfficer.operations.filter(o => (o.location || o.sector || '').toLowerCase() !== loc.toLowerCase());
     }
 
-    return record;
+    return { success: true, ...record };
   }
 };
 
@@ -2650,106 +2880,104 @@ export const monitoringDb = {
       const lc = lifecycles.find(l => l.village.toLowerCase() === vKey);
       const godownRet = godownReturns.find(r => (r.area && r.area.toLowerCase() === vKey) || (r.from && r.from.toLowerCase() === vKey));
       const delivery = groundDeliveries.find(g => (g.destination && g.destination.toLowerCase() === vKey));
-      const groundRet = (groundState.returns || []).find(r => (r.location && r.location.toLowerCase() === vKey));
-      
+      const groundRet = (groundState.returns || []).find(r => (r.location && r.location.toLowerCase() === vKey) || (r.area && r.area.toLowerCase() === vKey));
+
       const caseId = `CASE-RET-${sector.village.replace(/\s+/g, '-')}`;
       const caseRec = dbCases.find(c => c.caseId === caseId || (c.area && c.area.toLowerCase() === vKey));
 
-      const isGroundCleared = Boolean(groundRet?.groundVerified || (delivery?.groundOfficerCleared && delivery?.status === 'Verified'));
-      const isGodownRestocked = Boolean(godownRet?.godownVerified || godownRet?.warehouseRestocked || groundRet?.warehouseRestocked);
+      const isGroundCleared = Boolean(groundRet && groundRet.groundVerified === true && groundRet.isSubmittedByGround !== false);
+      const isGodownRestocked = Boolean(isGroundCleared && (
+        (godownRet && (godownRet.godownVerified === true || godownRet.warehouseRestocked === true)) ||
+        groundRet?.godownVerified === true ||
+        groundRet?.warehouseRestocked === true
+      ));
 
-      // Quantities from real dispatches
-      const boatsDisp = lc ? lc.dispatchedSupplies.boats : 3;
-      const jacketsDisp = lc ? lc.dispatchedSupplies.jackets : 33;
-      const foodDisp = lc ? lc.dispatchedSupplies.food : 264;
-      const medsDisp = lc ? lc.dispatchedSupplies.meds : 44;
-      const totalDisp = lc ? (lc.dispatchedSupplies.total || (boatsDisp + jacketsDisp)) : (boatsDisp + jacketsDisp);
+      const boatsDisp = lc ? lc.dispatchedSupplies.boats : 0;
+      const jacketsDisp = lc ? lc.dispatchedSupplies.jackets : 0;
+      const foodDisp = lc ? lc.dispatchedSupplies.food : 0;
+      const medsDisp = lc ? lc.dispatchedSupplies.meds : 0;
+      const totalDisp = lc ? (lc.dispatchedSupplies.total || (boatsDisp + jacketsDisp)) : 0;
 
-      // Item condition values
-      const groundGood = groundRet ? Number(groundRet.good || 0) : (isGroundCleared ? (boatsDisp + jacketsDisp) : 0);
-      const groundDamaged = groundRet ? Number(groundRet.damaged || 0) : Number(delivery?.damaged || 0);
-      const groundMissing = groundRet ? Number(groundRet.missing || 0) : Number(delivery?.shortage || 0);
+      const groundGood = isGroundCleared ? Number(groundRet.good || 0) : 0;
+      const groundDamaged = isGroundCleared ? Number(groundRet.damaged || 0) : 0;
+      const groundMissing = isGroundCleared ? Number(groundRet.missing || 0) : 0;
 
-      const godownGood = godownRet ? Number(godownRet.good || (Number(godownRet.boatsReturned || 0) + Number(godownRet.jacketsReturned || 0))) : (isGodownRestocked ? groundGood : 0);
-      const godownDamaged = godownRet ? Number(godownRet.boatsDamaged || godownRet.damaged || 0) : 0;
-      const godownMissing = godownRet ? Number(godownRet.boatsMissing || godownRet.missing || 0) : 0;
+      const godownGood = isGodownRestocked ? Number(godownRet?.good ?? (Number(godownRet?.boatsReturned || 0) + Number(godownRet?.jacketsReturned || 0) + Number(godownRet?.tentsReturned || 0)) ?? groundGood) : 0;
+      const godownDamaged = isGodownRestocked ? Number(godownRet?.damaged ?? (Number(godownRet?.boatsDamaged || 0) + Number(godownRet?.jacketsDamaged || 0)) ?? groundDamaged) : 0;
+      const godownMissing = isGodownRestocked ? Number(godownRet?.missing ?? (Number(godownRet?.boatsMissing || 0) + Number(godownRet?.jacketsMissing || 0)) ?? groundMissing) : 0;
 
-      // Itemized breakdown: konsa item kitna gaya aur kis condition me aaya
       const itemsBreakdown = [
         {
           name: 'Inflatable Motorized Rescue Boats',
           category: 'Rescue Craft',
           dispatched: boatsDisp,
-          groundStatus: isGroundCleared ? `${groundRet ? (groundRet.boatsGood || 2) : boatsDisp} Good, ${groundRet ? (groundRet.boatsDamaged || 1) : groundDamaged} Damaged, ${groundMissing} Missing` : 'Pending Field Release',
-          godownStatus: isGodownRestocked ? `${godownRet ? (godownRet.boatsReturned || 2) : boatsDisp} Restocked (Good Condition)` : 'Awaiting Bay Arrival',
-          condition: isGroundCleared && groundDamaged === 0 ? 'Good / Operational' : (groundDamaged > 0 ? 'Damaged (Repair Required)' : 'In Field Use')
+          groundStatus: isGroundCleared ? `${Number(groundRet.boatsGood ?? 0)} Good, ${Number(groundRet.boatsDamaged ?? 0)} Damaged, ${Number(groundRet.boatsMissing ?? 0)} Missing` : 'Pending Ground Return',
+          godownStatus: isGodownRestocked ? `${Number(godownRet?.boatsReturned ?? groundRet.boatsGood ?? 0)} Restocked` : 'Awaiting Godown Verify',
+          condition: isGroundCleared ? (Number(groundRet.boatsDamaged || 0) > 0 ? 'Damaged Logged' : 'Good / Verified') : 'In Field Use'
         },
         {
           name: 'High-Buoyancy Safety Life Jackets',
           category: 'Safety Gear',
           dispatched: jacketsDisp,
-          groundStatus: isGroundCleared ? `${groundRet ? (groundRet.jacketsGood || 31) : jacketsDisp} Good, ${groundRet ? (groundRet.jacketsDamaged || 1) : 0} Damaged` : 'Pending Field Release',
-          godownStatus: isGodownRestocked ? `${godownRet ? (godownRet.jacketsReturned || 31) : jacketsDisp} Restocked (Good Condition)` : 'Awaiting Bay Arrival',
-          condition: isGroundCleared ? 'Good / Clean Restock' : 'In Field Use'
+          groundStatus: isGroundCleared ? `${Number(groundRet.jacketsGood ?? 0)} Good, ${Number(groundRet.jacketsDamaged ?? 0)} Damaged, ${Number(groundRet.jacketsMissing ?? 0)} Missing` : 'Pending Ground Return',
+          godownStatus: isGodownRestocked ? `${Number(godownRet?.jacketsReturned ?? groundRet.jacketsGood ?? 0)} Restocked` : 'Awaiting Godown Verify',
+          condition: isGroundCleared ? (Number(groundRet.jacketsDamaged || 0) > 0 ? 'Damaged Logged' : 'Good / Verified') : 'In Field Use'
         },
         {
-          name: 'Emergency Ration Packs (Pack of 10)',
+          name: 'Emergency Ration Packs',
           category: 'Relief Food',
           dispatched: foodDisp,
-          groundStatus: isGroundCleared ? `${foodDisp} Distributed to Camp Evacuees` : 'In Distribution',
-          godownStatus: 'Consumable Item (Distributed / No Warehouse Restock Required)',
-          condition: 'Distributed to Flood Victims'
+          groundStatus: isGroundCleared ? `${foodDisp} Distributed` : 'In Distribution',
+          godownStatus: 'Consumable (Distributed)',
+          condition: 'Distributed'
         },
         {
-          name: 'Trauma & Waterborne Disease Medicine Kits',
+          name: 'Trauma & Medicine Kits',
           category: 'Medical',
           dispatched: medsDisp,
-          groundStatus: isGroundCleared ? `${medsDisp} Deployed at DEOC Health Camp` : 'In Clinical Use',
-          godownStatus: 'Consumable Medical Aid (Disbursed)',
-          condition: 'Administered in Sector'
+          groundStatus: isGroundCleared ? `${medsDisp} Deployed` : 'In Clinical Use',
+          godownStatus: 'Consumable (Disbursed)',
+          condition: 'Administered'
         }
       ];
 
-      // Dual-Verification enforcement: Can be closed when both ground officer confirmed return and godown restocked
       const bothVerified = Boolean(isGroundCleared && isGodownRestocked);
-      const isClosed = Boolean(caseRec && caseRec.status === 'Closed');
+      const isClosed = Boolean(caseRec && (caseRec.status === 'Closed' || caseRec.status === 'Closed & Audited'));
 
       return {
         id: `RET-AUD-${idx + 1}`,
         caseId,
         area: sector.village,
         village: sector.village,
-        resource: lc ? `${boatsDisp} Boats, ${jacketsDisp} Jackets` : 'Rescue Boats & Life Jackets',
+        resource: `${boatsDisp} Boats, ${jacketsDisp} Jackets`,
         dispatched: totalDisp,
         dispatchedSummary: `${boatsDisp} Boats, ${jacketsDisp} Jackets, ${foodDisp} Food, ${medsDisp} Meds`,
         items: itemsBreakdown,
-        
-        // Ground Officer Verification Block
+
         ground: {
-          officer: groundRet?.officer || delivery?.verifiedBy || 'Bhaskar Jyoti Das (Ground Officer - GO-KAM-04)',
-          status: isGroundCleared ? 'Verified on Ground' : 'Pending Field Sign-off',
+          officer: groundRet?.officer || delivery?.verifiedBy || 'Pending Ground Verification',
+          status: isGroundCleared ? 'Verified on Ground' : 'Pending Ground Return Verify',
           isVerified: isGroundCleared,
           good: groundGood,
           damaged: groundDamaged,
           missing: groundMissing,
-          remarks: groundRet?.remarks || delivery?.remarks || (isGroundCleared ? 'All deployed rescue craft and jackets accounted for and handed to convoy escort.' : 'Awaiting post-operation ground handover.'),
-          time: groundRet?.time || delivery?.verifiedAt || 'Field Intake'
+          remarks: groundRet?.remarks || 'Awaiting Ground Officer return audit.',
+          time: groundRet?.time || 'Pending'
         },
 
-        // Central Godown Warehouse Verification Block
         godown: {
-          manager: godownRet?.verifiedByManager || 'Rajesh Das (Warehouse Manager - WH-MIRZA)',
-          status: isGodownRestocked ? 'Warehouse Restocked' : 'Pending Intake Bay Inspection',
+          manager: godownRet?.verifiedByManager || 'Pending Warehouse Verify',
+          status: isGodownRestocked ? 'Verified & Restocked' : (isGroundCleared ? 'Ready for Godown Verify' : 'Locked (Awaiting Ground Verify)'),
           isVerified: isGodownRestocked,
-          good: isGodownRestocked ? godownGood : 0,
+          good: godownGood,
           damaged: godownDamaged,
           missing: godownMissing,
-          notes: godownRet?.conditionNotes || (isGodownRestocked ? 'Physical inspection completed at intake bay. Assets restocked into central emergency buffer.' : 'Awaiting physical warehouse delivery from field escort.'),
-          time: godownRet?.date || 'Warehouse Bay'
+          notes: godownRet?.conditionNotes || (isGroundCleared ? 'Awaiting Godown Officer restock check.' : 'Locked until Ground Officer verifies return.'),
+          time: godownRet?.date || 'Pending'
         },
 
-        variance: (isGroundCleared && isGodownRestocked) ? Math.abs(groundGood - godownGood) : 0,
-        status: isClosed ? 'Closed' : (bothVerified ? 'Dual Verified' : 'Under Review'),
+        variance: bothVerified ? Math.abs(groundGood - godownGood) : 0,
+        status: isClosed ? 'Closed' : (bothVerified ? 'Dual Verified' : (isGroundCleared ? 'Awaiting Godown Verify' : 'Awaiting Ground Verify')),
         bothVerified,
         caseClosed: isClosed,
         canClose: bothVerified && !isClosed,
@@ -2757,7 +2985,7 @@ export const monitoringDb = {
         closedAt: caseRec?.closedAt || null,
         sealNo: caseRec?.sealNo || null
       };
-    });
+    }).filter(r => !r.caseClosed);
 
     // 7. Operations Watch - Non-command Monitoring & DDMA Anomaly Tracking
     const operationsWatch = groundOperations.map((o, idx) => {
@@ -2893,25 +3121,25 @@ export const monitoringDb = {
 
     const statePayload = {
       kpis: {
-        totalApproved: totalApprovedUnits || 4220,
-        totalDispatched: totalDispatchedUnits || 4220,
-        totalReceived: totalReceivedUnits || 3876,
+        totalApproved: totalApprovedUnits,
+        totalDispatched: totalDispatchedUnits,
+        totalReceived: totalReceivedUnits,
         pendingVerifications: pendingVerificationsCount,
         activeShortages: activeShortagesCount,
-        totalEvacuated: totalEvacuatedCitizens || 48,
-        activeRescueOps: operationsWatch.length || 2,
+        totalEvacuated: totalEvacuatedCitizens,
+        activeRescueOps: operationsWatch.length,
         pendingAudits: lifecycles.filter(l => l.stageIndex < 5).length,
         activeEscalations: dbEscalations.length,
         activeSectors: lifecycles.length
       },
       summary: {
-        totalApproved: totalApprovedUnits || 4220,
-        totalDispatched: totalDispatchedUnits || 4220,
-        totalReceived: totalReceivedUnits || 3876,
+        totalApproved: totalApprovedUnits,
+        totalDispatched: totalDispatchedUnits,
+        totalReceived: totalReceivedUnits,
         pendingVerifications: pendingVerificationsCount,
         activeShortages: activeShortagesCount,
-        activeRescueOps: operationsWatch.length || 2,
-        totalEvacuated: totalEvacuatedCitizens || 48,
+        activeRescueOps: operationsWatch.length,
+        totalEvacuated: totalEvacuatedCitizens,
         pendingAudits: lifecycles.filter(l => l.stageIndex < 5).length,
         activeEscalations: dbEscalations.length
       },
@@ -3043,10 +3271,47 @@ export const monitoringDb = {
 
   async closeReturnCase(payload) {
     const caseId = payload.caseId || `CASE-RET-${Date.now()}`;
-    const area = payload.area || 'Field Sector';
+    const area = (payload.area || '').trim();
+    if (!area) {
+      return { success: false, status: 400, error: 'Sector area name is required to close case.' };
+    }
     const sealNo = payload.sealNo || `DEOC-AUD-${Math.floor(1000 + Math.random() * 9000)}`;
     const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
     const nowDate = new Date().toLocaleDateString('en-IN');
+
+    const db = await getDatabase();
+    const escaped = area.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const areaRegex = { $regex: `^${escaped}$`, $options: 'i' };
+
+    let gRet = null;
+    let rRet = null;
+    if (db) {
+      try {
+        [gRet, rRet] = await Promise.all([
+          db.collection('groundreturns').findOne({ $or: [{ location: areaRegex }, { area: areaRegex }] }),
+          db.collection('returnrecords').findOne({ area: areaRegex })
+        ]);
+      } catch (e) {}
+    } else {
+      gRet = (cache.groundOfficer?.returns || []).find(r => (r.location || r.area || '').toLowerCase() === area.toLowerCase());
+      rRet = (cache.godown?.returns || []).find(r => (r.area || r.location || '').toLowerCase() === area.toLowerCase());
+    }
+
+    const groundOk = Boolean(gRet && gRet.groundVerified === true && gRet.isSubmittedByGround !== false);
+    const godownOk = Boolean(
+      (rRet && (rRet.godownVerified === true || rRet.warehouseRestocked === true)) ||
+      (gRet && (gRet.godownVerified === true || gRet.warehouseRestocked === true))
+    );
+
+    if (!groundOk || !godownOk) {
+      return {
+        success: false,
+        status: 400,
+        error: !groundOk
+          ? `Cannot close ${area}: Ground Officer must verify and submit the return first.`
+          : `Cannot close ${area}: Godown Officer must verify and restock the return first.`
+      };
+    }
 
     const historyRecord = {
       caseId,
@@ -3055,105 +3320,61 @@ export const monitoringDb = {
       sealNo,
       closedAt: `${nowTime}, ${nowDate}`,
       closedBy: payload.closedBy || 'State Monitoring Officer (MO-DEOC-02)',
-      status: 'Closed & Audited',
-      notes: payload.notes || 'Full dual verification approved: Ground field return & Godown warehouse restock reconciled. Balanced zero-variance audit sealed.',
-      summary: `${area} flood emergency response successfully resolved and audited. 5-stage lifecycle confirmed: Emergency pin classified, DDMA allocation approved, Godown consignment dispatched under NDRF escort, Ground Officer confirmed physical receipt, and rescue craft & life jackets restocked into Central Godown WH-MIRZA. Balanced 0-variance reconciliation achieved.`,
+      status: 'Closed',
+      notes: payload.notes || 'Both Ground Officer return audit and Godown Officer warehouse restock verified and sealed.',
+      summary: `${area} emergency operation completed, verified by Ground Officer and Godown Officer, and closed cleanly.`,
       itemBreakdown: [
-        { name: 'Rescue Boats (Inflatable Motor Craft)', approved: 3, dispatched: 3, received: 3, returned: 3, variance: 0, status: 'Restocked in Central Godown WH-MIRZA' },
-        { name: 'Life Jackets (SOLAS Standard)', approved: 35, dispatched: 33, received: 33, returned: 33, variance: 0, status: 'Restocked in Central Godown WH-MIRZA' },
-        { name: 'Food Rations (Dry Emergency Packets)', approved: 300, dispatched: 264, received: 264, distributed: 264, variance: 0, status: '100% Distributed on Ground' },
-        { name: 'Medical Kits (First Aid & Halazone)', approved: 50, dispatched: 44, received: 44, distributed: 44, variance: 0, status: '100% Distributed on Ground' }
+        { name: 'Rescue Boats', dispatched: Number(gRet.boatsDispatched || 0), returned: Number(gRet.boatsGood || 0), damaged: Number(gRet.boatsDamaged || 0), missing: Number(gRet.boatsMissing || 0), status: 'Verified & Restocked' },
+        { name: 'Life Jackets', dispatched: Number(gRet.jacketsDispatched || 0), returned: Number(gRet.jacketsGood || 0), damaged: Number(gRet.jacketsDamaged || 0), missing: Number(gRet.jacketsMissing || 0), status: 'Verified & Restocked' },
+        { name: 'Relief Tents', dispatched: Number(gRet.tentsDispatched || 0), returned: Number(gRet.tentsGood || 0), damaged: Number(gRet.tentsDamaged || 0), missing: Number(gRet.tentsMissing || 0), status: 'Verified & Restocked' }
       ],
       personnel: {
-        adminGis: 'State DEOC GIS Command',
-        allocatingAuthority: 'Dr. A. K. Sharma (DM / DDMA Head)',
-        warehouseManager: 'Rajesh Das (Warehouse Manager - WH-MIRZA)',
-        convoyDriver: 'Rajesh Das (+91 98640-21943)',
-        vehicle: 'Heavy Truck AS-01-EC-4210 (6-Ton Swaraj)',
-        groundOfficer: 'Bhaskar Jyoti Das (Field Officer - GO-KAM-04)',
-        escortOfficer: 'Inspector Rajesh Kalita (NDRF 1st Bn)',
-        monitoringAuditor: 'State Monitoring Officer (MO-DEOC-02)'
+        groundOfficer: gRet.officer || 'Ground Officer',
+        warehouseManager: rRet?.verifiedByManager || gRet.verifiedByManager || 'Godown Manager',
+        monitoringAuditor: payload.closedBy || 'State Monitoring Officer'
       },
       updatedAt: new Date()
     };
 
-    const db = await getDatabase();
     if (db) {
       try {
-        await db.collection('monitoring_return_cases').updateOne(
-          { caseId },
-          { $set: historyRecord },
-          { upsert: true }
-        );
-
-        await db.collection('monitoring_history_cases').updateOne(
-          { $or: [{ caseId }, { area }] },
-          { $set: historyRecord },
-          { upsert: true }
-        );
-
-        // Mark closed in affectedareas (disappears from Admin GIS Map)
-        await db.collection('affectedareas').updateMany(
-          { $or: [{ name: area }, { village: area }] },
-          { $set: { isClosed: true, status: 'Closed / Recovered', closedAt: `${nowTime}, ${nowDate}`, sealNo } }
-        );
-
-        // Mark closed in resourceallocations (disappears from Authority & Godown pending lists)
-        await db.collection('resourceallocations').updateMany(
-          { $or: [{ village: area }, { destination: area }] },
-          { $set: { isClosed: true, caseClosed: true, status: 'Operation Closed & Restocked', closedAt: `${nowTime}, ${nowDate}`, sealNo } }
-        );
-
-        // Mark closed in groundoperations
-        await db.collection('groundoperations').updateMany(
-          { $or: [{ location: area }, { sector: area }] },
-          { $set: { isClosed: true, status: 'Operation Closed & Demobilized', closedAt: `${nowTime}, ${nowDate}`, sealNo } }
-        );
-
-        // Mark closed in groundreturns and returnrecords
-        await db.collection('groundreturns').updateMany(
-          { $or: [{ location: area }, { area }] },
-          { $set: { isClosed: true, status: 'Closed & Restocked in Central Godown', closedAt: `${nowTime}, ${nowDate}`, sealNo } }
-        );
-        await db.collection('returnrecords').updateMany(
-          { $or: [{ location: area }, { area }] },
-          { $set: { isClosed: true, status: 'Closed & Restocked in Central Godown', closedAt: `${nowTime}, ${nowDate}`, sealNo } }
-        );
+        await Promise.all([
+          db.collection('monitoring_return_cases').updateOne({ caseId }, { $set: historyRecord }, { upsert: true }),
+          db.collection('monitoring_history_cases').updateOne({ $or: [{ caseId }, { area: areaRegex }] }, { $set: historyRecord }, { upsert: true }),
+          db.collection('affectedareas').updateMany({ $or: [{ name: areaRegex }, { village: areaRegex }] }, { $set: { isClosed: true, status: 'Closed / Recovered', closedAt: `${nowTime}, ${nowDate}`, sealNo } }),
+          db.collection('resourceallocations').updateMany({ $or: [{ village: areaRegex }, { destination: areaRegex }] }, { $set: { isClosed: true, caseClosed: true, status: 'Operation Closed & Restocked', closedAt: `${nowTime}, ${nowDate}`, sealNo } }),
+          db.collection('resourcerequests').updateMany({ $or: [{ village: areaRegex }, { targetLocation: areaRegex }] }, { $set: { isClosed: true, isProcessed: true, status: 'Case Closed & Archived' } }),
+          db.collection('coordinationrecords').updateMany({ $or: [{ operationLocation: areaRegex }, { sector: areaRegex }] }, { $set: { isClosed: true, isCompleted: true } }),
+          db.collection('authority_operations').updateMany({ $or: [{ village: areaRegex }, { area: areaRegex }, { sector: areaRegex }] }, { $set: { isClosed: true, isCompleted: true } }),
+          db.collection('groundoperations').updateMany({ $or: [{ location: areaRegex }, { sector: areaRegex }] }, { $set: { isClosed: true, returnSubmitted: true, status: 'Operation Closed & Demobilized', closedAt: `${nowTime}, ${nowDate}`, sealNo } }),
+          db.collection('groundreturns').updateMany({ $or: [{ location: areaRegex }, { area: areaRegex }] }, { $set: { isClosed: true, status: 'Closed & Restocked in Central Godown', closedAt: `${nowTime}, ${nowDate}`, sealNo } }),
+          db.collection('returnrecords').updateMany({ $or: [{ location: areaRegex }, { area: areaRegex }] }, { $set: { isClosed: true, status: 'Closed & Restocked in Central Godown', closedAt: `${nowTime}, ${nowDate}`, sealNo } }),
+          db.collection('fieldreports').updateMany({ village: areaRegex }, { $set: { isClosed: true } }),
+          db.collection('floodalerts').updateMany({ location: areaRegex }, { $set: { isClosed: true } })
+        ]);
       } catch (e) {
         console.warn('closeReturnCase MongoDB error:', e.message);
       }
     }
 
-    // Purge in-memory active caches so all active maps and tables instantly clear the area
-    if (cache.admin && cache.admin.areas) {
-      cache.admin.areas = cache.admin.areas.filter(a => (a.name || a.village || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.authority && cache.authority.allocations) {
-      cache.authority.allocations = cache.authority.allocations.filter(a => (a.village || a.destination || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.godown && cache.godown.allocations) {
-      cache.godown.allocations = cache.godown.allocations.filter(a => (a.village || a.destination || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.godown && cache.godown.returns) {
-      cache.godown.returns = cache.godown.returns.filter(r => (r.area || r.location || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.groundOfficer && cache.groundOfficer.areas) {
-      cache.groundOfficer.areas = cache.groundOfficer.areas.filter(a => (a.village || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.groundOfficer && cache.groundOfficer.deliveries) {
-      cache.groundOfficer.deliveries = cache.groundOfficer.deliveries.filter(d => (d.destination || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.groundOfficer && cache.groundOfficer.operations) {
-      cache.groundOfficer.operations = cache.groundOfficer.operations.filter(o => (o.location || o.sector || '').toLowerCase() !== area.toLowerCase());
-    }
-    if (cache.groundOfficer && cache.groundOfficer.returns) {
-      cache.groundOfficer.returns = cache.groundOfficer.returns.filter(r => (r.location || r.area || '').toLowerCase() !== area.toLowerCase());
-    }
+    const notArea = (val) => String(val || '').trim().toLowerCase() !== area.toLowerCase();
+    if (cache.admin?.areas) cache.admin.areas = cache.admin.areas.filter(a => notArea(a.name || a.village));
+    if (cache.authority?.allocations) cache.authority.allocations = cache.authority.allocations.filter(a => notArea(a.village || a.destination));
+    if (cache.authority?.requests) cache.authority.requests = cache.authority.requests.filter(r => notArea(r.village || r.targetLocation));
+    if (cache.authority?.coordinations) cache.authority.coordinations = cache.authority.coordinations.filter(c => notArea(c.operationLocation || c.sector));
+    if (cache.authority?.operations) cache.authority.operations = cache.authority.operations.filter(o => notArea(o.village || o.area || o.sector));
+    if (cache.godown?.allocations) cache.godown.allocations = cache.godown.allocations.filter(a => notArea(a.village || a.destination));
+    if (cache.godown?.returns) cache.godown.returns = cache.godown.returns.filter(r => notArea(r.area || r.location));
+    if (cache.groundOfficer?.areas) cache.groundOfficer.areas = cache.groundOfficer.areas.filter(a => notArea(a.village));
+    if (cache.groundOfficer?.deliveries) cache.groundOfficer.deliveries = cache.groundOfficer.deliveries.filter(d => notArea(d.destination));
+    if (cache.groundOfficer?.operations) cache.groundOfficer.operations = cache.groundOfficer.operations.filter(o => notArea(o.location || o.sector));
+    if (cache.groundOfficer?.returns) cache.groundOfficer.returns = cache.groundOfficer.returns.filter(r => notArea(r.location || r.area));
+    if (cache.groundOfficer?.fieldReports) cache.groundOfficer.fieldReports = cache.groundOfficer.fieldReports.filter(f => notArea(f.village));
 
     if (!cache.monitoringHistory) cache.monitoringHistory = [];
-    cache.monitoringHistory = [historyRecord, ...cache.monitoringHistory.filter(h => h.area !== area && h.caseId !== caseId)];
+    cache.monitoringHistory = [historyRecord, ...cache.monitoringHistory.filter(h => notArea(h.area) && h.caseId !== caseId)];
 
-    return historyRecord;
+    return { success: true, ...historyRecord };
   },
 
   async updateOpsAnomaly(payload) {

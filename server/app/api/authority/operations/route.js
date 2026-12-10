@@ -14,14 +14,14 @@ export async function OPTIONS() {
 }
 
 export async function GET() {
-  const data = authorityService.getOperations();
+  const data = await authorityService.getOperations();
   return NextResponse.json({ success: true, data }, { headers: corsHeaders() });
 }
 
 export async function POST(req) {
   try {
     const body = await req.json();
-    const created = authorityService.saveOperation(body);
+    const created = await authorityService.addOperation(body);
     return NextResponse.json({ success: true, data: created }, { headers: corsHeaders() });
   } catch (e) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500, headers: corsHeaders() });

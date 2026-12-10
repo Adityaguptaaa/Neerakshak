@@ -439,10 +439,10 @@ const markup = (
                 <strong>Verify Delivery</strong>
                 <span>Physical gate check</span>
               </button>
-              <button type="button" className="qa-color-card qa-amber" onClick={() => window.quickClearFirstActive && window.quickClearFirstActive()} title="Confirm situation controlled">
+              <button type="button" className="qa-color-card qa-amber" onClick={() => window.openReturnVerifyModal && window.openReturnVerifyModal()} title="Enter returned equipment quantities & release return">
                 <i className="fas fa-shield-check"></i>
                 <strong>Clear for Return</strong>
-                <span>Unlock return intake</span>
+                <span>Log return quantities</span>
               </button>
               <button type="button" className="qa-color-card qa-indigo" onClick={() => window.quickOpenRescueModal && window.quickOpenRescueModal()} title="Report rescue progress">
                 <i className="fas fa-life-ring"></i>
@@ -623,7 +623,7 @@ const markup = (
               <i className="fas fa-rotate-left" style={{ color: "var(--teal-field)" }}></i>
               {" Post-Operation Return & Physical Restock Audit"}
             </h3>
-            <button onClick={(event) => window.closeModal('returnVerifyModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
+            <button type="button" onClick={(event) => window.closeModal('returnVerifyModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
               <i className="fas fa-times"></i>
             </button>
           </div>
@@ -635,8 +635,11 @@ const markup = (
               </div>
               <div className="form-group">
                 <label>Resource Consignment *</label>
-                <input type="text" id="rvItemName" className="form-control" defaultValue="Relief Consignment Rescue Craft & Equipment" required />
+                <input type="text" id="rvItemName" className="form-control" placeholder="e.g. Relief Rescue Craft & Equipment" required />
               </div>
+            </div>
+            <div id="rvDispatchedSummaryBox" style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", padding: "8px 10px", fontSize: "11.5px", color: "#1e3a8a", marginBottom: "8px" }}>
+              Enter real equipment quantities returned from field.
             </div>
             <div style={{ fontSize: "11px", fontWeight: "700", color: "#334155", margin: "6px 0", textTransform: "uppercase" }}>Itemized Condition Breakdown (Handover to Central Godown):</div>
             <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}>
@@ -646,9 +649,9 @@ const markup = (
                   <i className="fas fa-ship"></i> 1. Inflatable Rescue Boats (Rescue Craft)
                 </span>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
-                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvBoatsGood" className="form-control" min="0" defaultValue="2" required /></div>
-                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged</label><input type="number" id="rvBoatsDmg" className="form-control" min="0" defaultValue="1" /></div>
-                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing</label><input type="number" id="rvBoatsMiss" className="form-control" min="0" defaultValue="0" /></div>
+                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvBoatsGood" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged *</label><input type="number" id="rvBoatsDmg" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing *</label><input type="number" id="rvBoatsMiss" className="form-control" min="0" placeholder="0" required /></div>
                 </div>
               </div>
               {/* Life Jackets */}
@@ -657,35 +660,34 @@ const markup = (
                   <i className="fas fa-vest"></i> 2. Life Jackets (SOLAS Standard)
                 </span>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
-                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvJacketsGood" className="form-control" min="0" defaultValue="31" required /></div>
-                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged</label><input type="number" id="rvJacketsDmg" className="form-control" min="0" defaultValue="1" /></div>
-                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing</label><input type="number" id="rvJacketsMiss" className="form-control" min="0" defaultValue="1" /></div>
+                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvJacketsGood" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged *</label><input type="number" id="rvJacketsDmg" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing *</label><input type="number" id="rvJacketsMiss" className="form-control" min="0" placeholder="0" required /></div>
                 </div>
               </div>
               {/* Tents */}
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
                 <span style={{ fontSize: "11.5px", fontWeight: "700", color: "#0369a1", display: "block", marginBottom: "4px" }}>
-                  <i className="fas fa-campground"></i> 3. Relief Tents & Stretchers
+                  <i className="fas fa-campground"></i> 3. Relief Tents &amp; Stretchers
                 </span>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
-                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvTentsGood" className="form-control" min="0" defaultValue="11" required /></div>
-                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged</label><input type="number" id="rvTentsDmg" className="form-control" min="0" defaultValue="1" /></div>
-                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing</label><input type="number" id="rvTentsMiss" className="form-control" min="0" defaultValue="0" /></div>
+                  <div><label style={{ fontSize: "10px", color: "#166534", fontWeight: "700" }}>Good Condition *</label><input type="number" id="rvTentsGood" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#b45309", fontWeight: "700" }}>Damaged *</label><input type="number" id="rvTentsDmg" className="form-control" min="0" placeholder="0" required /></div>
+                  <div><label style={{ fontSize: "10px", color: "#991b1b", fontWeight: "700" }}>Missing *</label><input type="number" id="rvTentsMiss" className="form-control" min="0" placeholder="0" required /></div>
                 </div>
               </div>
             </div>
             <div className="form-group">
-              <label>Officer Field Inspection Feedback & Damage Notes *</label>
-              <textarea id="rvRemarks" className="form-control" rows="2" placeholder="e.g. 1 boat pontoon punctured during rescue near Ramnagar; cleaned and packed for Godown intake..." required></textarea>
+              <label>Officer Field Inspection Feedback &amp; Damage Notes *</label>
+              <textarea id="rvRemarks" className="form-control" rows="2" placeholder="Enter actual return inspection notes..." required></textarea>
             </div>
-            <button type="submit" className="btn-go primary" style={{ width: "100%", justifyContent: "center", padding: "11px" }}>
+            <button type="submit" id="rvSubmitBtn" className="btn-go primary" style={{ width: "100%", justifyContent: "center", padding: "11px" }}>
               <i className="fas fa-paper-plane"></i>
               {" Submit Return Audit to Central Godown"}
             </button>
           </form>
         </div>
       </div>
-      <div id="toast"></div>
       <div id="toast"></div>
   </>
 );

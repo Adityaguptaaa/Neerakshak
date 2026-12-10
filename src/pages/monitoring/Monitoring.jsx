@@ -63,9 +63,9 @@ const markup = (
           <span>Tracing</span>
           <span className="rail-badge-count count-cyan" id="navTracingCount">0</span>
         </button>
-        <button className="rail-btn mon-nav-btn" data-tab="reconciliation" onClick={(e) => window.switchMonitorTab('reconciliation', e.currentTarget)} title="Reconciliation & Cross-Verification">
-          <i className="fas fa-scale-balanced"></i>
-          <span>Reconcile</span>
+        <button className="rail-btn mon-nav-btn" data-tab="reconciliation" onClick={(e) => window.switchMonitorTab('reconciliation', e.currentTarget)} title="Live Verification & Case Close Readiness Pipeline">
+          <i className="fas fa-diagram-project"></i>
+          <span>Pipeline</span>
         </button>
         <button className="rail-btn mon-nav-btn" data-tab="discrepancies" onClick={(e) => window.switchMonitorTab('discrepancies', e.currentTarget)} title="Discrepancy Lifecycle & Status Flow">
           <i className="fas fa-triangle-exclamation"></i>
@@ -289,15 +289,14 @@ const markup = (
         </div>
 
         {/* ===============================================================
-            TAB 3: RECONCILIATION & CROSS-VERIFICATION (FUNCTION 3)
-            Approved vs Dispatched vs Received vs Returned vs Variance
+            TAB 3: LIVE SECTOR VERIFICATION & CASE-CLOSE PIPELINE
             =============================================================== */}
         <div className="mo-tab-pane" id="tab-reconciliation">
           <div className="aqua-card">
             <div className="card-head">
               <h2>
-                <i className="fas fa-scale-balanced" style={{ color: "var(--indigo-audit)" }}></i>
-                {" Resource Lifecycle Reconciliation & Variance Ledger"}
+                <i className="fas fa-diagram-project" style={{ color: "var(--indigo-audit)" }}></i>
+                {" Live Verification & Case-Close Readiness Pipeline"}
               </h2>
               <button className="btn-mo" onClick={() => window.exportAuditSitrepReport()}>
                 <i className="fas fa-download"></i> Export Ledger (CSV)
@@ -307,13 +306,13 @@ const markup = (
               <table className="audit-table">
                 <thead>
                   <tr>
-                    <th>Resource Item</th>
-                    <th>Destination Sector</th>
+                    <th>Flood Sector</th>
                     <th>Authority Approved</th>
                     <th>Godown Dispatched</th>
-                    <th>Ground Received</th>
-                    <th>Variance / Difference</th>
-                    <th>Audit Status</th>
+                    <th>Ground Delivery</th>
+                    <th>Ground Return Verify</th>
+                    <th>Godown Restock Verify</th>
+                    <th>Case Status / Action</th>
                   </tr>
                 </thead>
                 <tbody id="reconcileTableBody"></tbody>

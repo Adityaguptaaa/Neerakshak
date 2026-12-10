@@ -10,7 +10,8 @@ export default function PinnedAnnouncementBanner() {
       if (res.ok) {
         const json = await res.json();
         if (json && json.success && Array.isArray(json.data)) {
-          setAnnouncements(json.data.filter(a => a.pinned));
+          const nextPinned = json.data.filter(a => a.pinned);
+          setAnnouncements(prev => (JSON.stringify(prev) === JSON.stringify(nextPinned) ? prev : nextPinned));
         }
       }
     } catch (e) {

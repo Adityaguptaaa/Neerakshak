@@ -81,7 +81,6 @@ export default function initLoginPage() {
 
     let role = 'admin';
     let currentBasinKey = 'bk'; // Default to Bihar Kosi Basin
-    let capAns = 0;
     const $ = id => document.getElementById(id);
     const root = document.documentElement;
 
@@ -89,15 +88,6 @@ export default function initLoginPage() {
     function getExpectedUid(rKey, bKey) {
       const bObj = USER_BASIN_REGISTRY[bKey] || USER_BASIN_REGISTRY['bk'];
       return (bObj.demoUser && bObj.demoUser[rKey]) || `${ROLES[rKey].prefix}1558${bKey}`;
-    }
-
-    /* Update Format Hint under UID input */
-    function updateFormatHint() {
-      const hint = $('uidFormatHint');
-      const bObj = USER_BASIN_REGISTRY[currentBasinKey] || USER_BASIN_REGISTRY['bk'];
-      if (hint) {
-        hint.innerHTML = `<i class="fas fa-id-card-clip"></i> Format: <strong>${ROLES[role].prefix}</strong>(${ROLES[role].name.slice(0,5)}) + <strong>uniqueID</strong> + <strong>${bObj.stateCode}</strong>(${bObj.stateName.slice(0,4)}) + <strong>${bObj.basinCode}</strong>(${bObj.basinName.split(' ')[0]}) &rarr; e.g. <code>${getExpectedUid(role, currentBasinKey)}</code>`;
-      }
     }
 
     /* Role selection logic */
@@ -110,14 +100,12 @@ export default function initLoginPage() {
       });
       root.style.setProperty('--accent', r.c);
       root.style.setProperty('--accent-2', r.c2);
-      if ($('roleDesc')) $('roleDesc').innerHTML = r.desc;
-      
+
       const expected = getExpectedUid(role, currentBasinKey);
       if ($('uid')) {
         $('uid').placeholder = `Officer ID (e.g. ${expected})`;
         if (fill) $('uid').value = expected;
       }
-      updateFormatHint();
     }
 
     /* Basin selection logic */
@@ -133,7 +121,6 @@ export default function initLoginPage() {
         $('uid').placeholder = `Officer ID (e.g. ${expected})`;
         if (fill) $('uid').value = expected;
       }
-      updateFormatHint();
     }
 
     /* Basin dropdown event listener */
@@ -178,26 +165,6 @@ export default function initLoginPage() {
         });
       });
     }
-
-    /* Security Math Verification (Anti-bot Captcha) */
-    function newCap() {
-      const isAdd = Math.random() > 0.35;
-      let a, b;
-      if (isAdd) {
-        a = 2 + Math.floor(Math.random() * 8);
-        b = 2 + Math.floor(Math.random() * 8);
-        capAns = a + b;
-        if ($('capQ')) $('capQ').textContent = a + ' + ' + b + ' = ?';
-      } else {
-        a = 8 + Math.floor(Math.random() * 9);
-        b = 2 + Math.floor(Math.random() * 5);
-        capAns = a - b;
-        if ($('capQ')) $('capQ').textContent = a + ' - ' + b + ' = ?';
-      }
-      if ($('capA')) $('capA').value = '';
-    }
-    if ($('capRefresh')) $('capRefresh').onclick = newCap;
-    newCap();
 
     /* Feedback Messages & Shake Animation */
     function msg(text, type) {
@@ -245,35 +212,17 @@ export default function initLoginPage() {
       $('forgotApplyDemo').onclick = () => {
         if ($('pwd')) $('pwd').value = 'demo@1234';
         if ($('uid') && !$('uid').value.trim()) $('uid').value = getExpectedUid(role, currentBasinKey);
-        if ($('capA')) $('capA').value = capAns;
         closeForgotModal();
-        msg('Official demo PIN (demo@1234) applied. Click Login to authenticate.', 'ok');
+        msg('Official demo PIN (demo@1234) applied. Click Sign In to authenticate.', 'ok');
       };
     }
 
-    /* Restore remembered credentials */
+    /* Initialize default role cleanly without saved-credential banner */
     try {
-      const savedRole = localStorage.getItem('neerakshak_remembered_role');
-      const savedUser = localStorage.getItem('neerakshak_remembered_uid');
-      if (savedRole && ROLES[savedRole]) {
-        setRole(savedRole, false);
-        if (savedUser) {
-          if ($('uid')) $('uid').value = savedUser;
-          if ($('rem')) $('rem').checked = true;
-          // Sync basin dropdown with remembered user
-          const parsed = resolveUserBasin(savedUser);
-          if (parsed && $('basinSelect')) {
-            $('basinSelect').value = parsed.id;
-            currentBasinKey = parsed.id;
-          }
-          msg('Welcome back! Restored saved credentials for ' + ROLES[savedRole].name + '.', 'info');
-        }
-      } else {
-        setRole('admin', true);
-      }
-    } catch(e) {
-      setRole('admin', true);
-    }
+      localStorage.removeItem('neerakshak_remembered_uid');
+      localStorage.removeItem('neerakshak_remembered_role');
+    } catch(e) {}
+    setRole('admin', true);
 
     /* Detect logout notification */
     try {
@@ -342,15 +291,6 @@ export default function initLoginPage() {
               sessionStorage.setItem('neerakshak_user', cleanUser);
               sessionStorage.setItem('neerakshak_basin', basinObj.id);
               sessionStorage.setItem('neerakshak_logged_in', 'true');
-
-              // Remember Me Checkbox Handling
-              if ($('rem') && $('rem').checked) {
-                localStorage.setItem('neerakshak_remembered_uid', cleanUser);
-                localStorage.setItem('neerakshak_remembered_role', activeKey);
-              } else {
-                localStorage.removeItem('neerakshak_remembered_uid');
-                localStorage.removeItem('neerakshak_remembered_role');
-              }
             } catch (err) {}
 
             // Fullscreen Wipe Transition to Portal
@@ -372,7 +312,6 @@ export default function initLoginPage() {
         e.preventDefault();
         const u = $('uid') ? $('uid').value.trim() : '';
         const p = $('pwd') ? $('pwd').value : '';
-        const a = $('capA') ? $('capA').value.trim() : '';
 
         // 1. Mandatory input checks
         if (!u) {
@@ -386,15 +325,6 @@ export default function initLoginPage() {
           msg('Please enter your Official Security PIN / Password.', 'err');
           shake();
           if ($('pwd')) $('pwd').focus();
-          return;
-        }
-
-        // 2. Captcha verification
-        if (!a || parseInt(a, 10) !== capAns) {
-          msg('Security verification answer is incorrect. Try again.', 'err');
-          shake();
-          newCap();
-          if ($('capA')) $('capA').focus();
           return;
         }
 
@@ -476,28 +406,14 @@ export default function initLoginPage() {
       });
     }
 
-    /* 1-Click Demo Fill & Instant Enter */
-    function fillDemo() {
-      const expected = getExpectedUid(role, currentBasinKey);
-      if ($('uid')) $('uid').value = expected;
-      if ($('pwd')) $('pwd').value = 'demo@1234';
-      if ($('capA')) $('capA').value = capAns;
-    }
-
-    if ($('demoFill')) {
-      $('demoFill').onclick = () => {
-        fillDemo();
-        const b = USER_BASIN_REGISTRY[currentBasinKey];
-        msg(`Demo credentials filled for ${ROLES[role].name} • ${b.shortName} (PIN: demo@1234). Click Login.`, 'ok');
-      };
-    }
-
+    /* 1-Click Instant Login */
     if ($('demoGo')) {
       $('demoGo').onclick = () => {
-        fillDemo();
         const expected = getExpectedUid(role, currentBasinKey);
+        if ($('uid')) $('uid').value = expected;
+        if ($('pwd')) $('pwd').value = 'demo@1234';
         const b = USER_BASIN_REGISTRY[currentBasinKey];
-        msg(`Launching ${ROLES[role].name} (${b.shortName}) demo…`, 'ok');
+        msg(`Instant login verified for ${ROLES[role].name} • ${b.shortName}. Establishing session…`, 'ok');
         enter(role, expected);
       };
     }

@@ -18,8 +18,8 @@ export const authorityService = {
     return authorityDb.saveRequest(reqData);
   },
 
-  updateRequestDecision(reqIdOrIndex, decision, reason) {
-    return authorityDb.updateRequest(reqIdOrIndex, decision, reason);
+  updateRequestDecision(reqIdOrIndex, decision, reason, assignDetails = {}) {
+    return authorityDb.updateRequest(reqIdOrIndex, decision, reason, assignDetails);
   },
 
   getAllocations() {

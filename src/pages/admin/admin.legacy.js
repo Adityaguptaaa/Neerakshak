@@ -3,6 +3,7 @@ import { initInterPortalChat } from '../../components/interportalChat.js';
 import {
   fetchFullAdminState,
   getCurrentState,
+  buildRiverSparkPath,
   saveArea as saveAreaApi,
   deleteArea as deleteAreaApi,
   addAlert as addAlertApi,
@@ -47,6 +48,9 @@ import {
 export default function initAdminPage() {
   const __ready = [];
   const __onReady = (fn) => __ready.push(fn);
+  let unsubSync = null;
+  let incidentsTimer = null;
+  let chatCleanup = null;
 
   /* =====================================================================
      DYNAMIC TELEMETRY STATE & NEXT.JS BACKEND REAL-TIME SYNC
@@ -136,6 +140,9 @@ export default function initAdminPage() {
     if (sev === 'Moderate') return 'sev-moderate';
     return 'sev-normal';
   }
+
+  let lastMapSignature = '';
+  let lastNewsSignature = '';
 
   function renderAllCards() {
     const totalPop = (state.areas || []).reduce((s, a) => s + (Number(a.pop) || 0), 0);
@@ -375,11 +382,12 @@ export default function initAdminPage() {
     if (rDistPolEl) rDistPolEl.textContent = pol ? (pol.distance.split('•')[0].trim() || pol.distance) : '—';
     if (rDistCampEl) rDistCampEl.textContent = camp ? (camp.distance.split('•')[0].trim() || camp.distance) : '—';
 
-    // 7. SYNC LIVE LEAFLET GIS MAP MARKERS, LIVE RIVERS & RISK BUFFERS
-    updateMapLayers(state.areas || [], state.facilities || [], state.rivers || []);
-
-    // 8. RENDER AI NEWS DRAFTS & PUBLISHED BULLETINS
-    renderAiNewsCards();
+    // 7. SYNC LIVE LEAFLET GIS MAP MARKERS, LIVE RIVERS & RISK BUFFERS (only when changed)
+    const nextMapSignature = JSON.stringify([state.areas || [], state.facilities || [], state.rivers || []]);
+    if (nextMapSignature !== lastMapSignature) {
+      lastMapSignature = nextMapSignature;
+      updateMapLayers(state.areas || [], state.facilities || [], state.rivers || []);
+    }
   }
 
   // --- COMPACT AI DISASTER NEWSROOM & PUBLISHING ENGINE ---
@@ -398,6 +406,10 @@ export default function initAdminPage() {
 
       const drafts = draftsRes.ok ? (await draftsRes.json()).data || [] : [];
       const published = pubRes.ok ? (await pubRes.json()).data || [] : [];
+
+      const nextNewsSignature = JSON.stringify({ drafts, published });
+      if (nextNewsSignature === lastNewsSignature) return;
+      lastNewsSignature = nextNewsSignature;
 
       if (badge) {
         if (drafts.length > 0) {
@@ -640,8 +652,12 @@ export default function initAdminPage() {
 
     flyToDistrictSector(sector.id);
 
-    // Update real river telemetry strictly for this officer's basin
-    state.rivers = userBasin.rivers;
+    // Update real river telemetry strictly for this officer's basin while preserving manual overrides
+    const prevOverrides = (state.rivers || []).filter(r => r && r.isManualOverride);
+    state.rivers = (userBasin.rivers || []).map(r => {
+      const ov = prevOverrides.find(m => (m.id && r.id && m.id === r.id) || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase()));
+      return ov ? { ...r, ...ov } : r;
+    });
     renderAllCards();
 
     // Fetch latest live gauge readings asynchronously
@@ -911,6 +927,7 @@ export default function initAdminPage() {
     const danger = Number(targetRiver.danger) || 70;
     const warning = Number(targetRiver.warning) || (danger - 0.8);
     const barColor = current >= danger ? '#dc2626' : (current >= warning ? '#f97316' : '#16a34a');
+    const spark = buildRiverSparkPath(trend, current, danger);
 
     // Update local state immediately and persist to cachedState + MongoDB
     state.rivers[i] = {
@@ -918,12 +935,13 @@ export default function initAdminPage() {
       current,
       trend,
       barColor,
+      spark,
       isManualOverride: true,
       source: 'Admin Manual CWC Log',
       lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
     };
 
-    const cached = getCurrentAdminState();
+    const cached = getCurrentState();
     if (cached) {
       if (!Array.isArray(cached.rivers) || !cached.rivers[i]) {
         cached.rivers = [...state.rivers];
@@ -939,7 +957,8 @@ export default function initAdminPage() {
       ...state.rivers[i],
       current,
       trend,
-      barColor
+      barColor,
+      spark
     });
     renderAllCards();
     showToast(`Updated ${state.rivers[i].name} to ${current.toFixed(2)}m (${trend}).`);
@@ -1221,7 +1240,7 @@ export default function initAdminPage() {
             ...data,
             rivers: mergedRivers
           };
-          const cached = getCurrentAdminState();
+          const cached = getCurrentState();
           if (cached) cached.rivers = mergedRivers;
           window.adminState = state;
           renderAllCards();
@@ -1230,13 +1249,23 @@ export default function initAdminPage() {
 
       // 7. Start real-time sync with backend (always reflect updated rivers from newState!)
       startRealtimeSync();
-      onSync((newState) => {
-        const incomingRivers = (newState && Array.isArray(newState.rivers) && newState.rivers.length > 0)
-          ? newState.rivers
-          : (state.rivers && state.rivers.length > 0 ? state.rivers : ((userBasin && userBasin.rivers) || []));
+      unsubSync = onSync((newState) => {
+        const baseList = (state.rivers && state.rivers.length > 0)
+          ? state.rivers
+          : ((userBasin && userBasin.rivers) || []);
+        const incoming = (newState && Array.isArray(newState.rivers)) ? newState.rivers : [];
+        let mergedRivers = baseList;
+        if (baseList.length > 0 && incoming.length > 0) {
+          mergedRivers = baseList.map(r => {
+            const match = incoming.find(m => m && (m.id === r.id || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase())));
+            return match ? { ...r, ...match } : r;
+          });
+        } else if (incoming.length > 0) {
+          mergedRivers = incoming;
+        }
         state = {
           ...newState,
-          rivers: incomingRivers
+          rivers: mergedRivers
         };
         window.adminState = state;
         renderAllCards();
@@ -1245,13 +1274,6 @@ export default function initAdminPage() {
       // 8. Start Live River Telemetry Polling (every 35 seconds)
       if (userBasin && userBasin.id) {
         startLiveRiverPolling(userBasin.id, 35000);
-        fetchLiveRiverTelemetry(userBasin.id).then(live => {
-          if (live && live.length > 0) {
-            state.rivers = live;
-            window.adminState = state;
-            renderAllCards();
-          }
-        }).catch(err => console.warn('Telemetry poll notice:', err));
       }
 
       // 9. Focus on the primary sector
@@ -1261,7 +1283,7 @@ export default function initAdminPage() {
 
       // 10. Mount Inter-Portal Multi-Agency Real-Time Comms + Citizen SOS Side Panel
       try {
-        initInterPortalChat({
+        chatCleanup = initInterPortalChat({
           portalRole: 'admin',
           portalName: 'State Admin GIS Command Desk',
           officerName: 'State Admin GIS Command Desk',
@@ -1269,7 +1291,7 @@ export default function initAdminPage() {
           badgeSelector: '#adminCommsBadge'
         });
         loadAdminCitizenIncidents();
-        setInterval(loadAdminCitizenIncidents, 12000);
+        incidentsTimer = setInterval(loadAdminCitizenIncidents, 12000);
       } catch (commsErr) {
         console.warn('Inter-portal chat mount notice:', commsErr);
       }
@@ -1349,4 +1371,12 @@ export default function initAdminPage() {
   });
 
   __ready.forEach((fn) => fn());
+
+  return () => {
+    try { if (unsubSync) unsubSync(); } catch (e) {}
+    try { stopRealtimeSync(); } catch (e) {}
+    try { stopLiveRiverPolling(); } catch (e) {}
+    try { if (incidentsTimer) clearInterval(incidentsTimer); } catch (e) {}
+    try { if (chatCleanup) chatCleanup(); } catch (e) {}
+  };
 }

@@ -26,6 +26,47 @@ function getDefaultSeed() {
 let cachedState = null;
 let isBackendLive = false;
 let syncListeners = [];
+let lastSyncHash = '';
+let lastRiversHash = '';
+
+export function buildRiverSparkPath(trend = 'Steady', current = 0, danger = 70) {
+  const cur = Number(current);
+  const dang = Number(danger) || 70;
+  const ratio = dang > 0 && !isNaN(cur) ? cur / dang : 0.9;
+  const endY = Math.round(Math.max(2, Math.min(16, 17 - (ratio - 0.85) * 75)));
+  const t = String(trend || '').toLowerCase();
+  let ys;
+  if (t === 'rising') {
+    ys = [
+      Math.min(17, endY + 12),
+      Math.min(17, endY + 9),
+      Math.min(16, endY + 7),
+      Math.min(15, endY + 4),
+      Math.min(13, endY + 2),
+      endY
+    ];
+  } else if (t === 'falling') {
+    ys = [
+      Math.max(2, endY - 12),
+      Math.max(2, endY - 9),
+      Math.max(3, endY - 7),
+      Math.max(4, endY - 4),
+      Math.max(5, endY - 2),
+      endY
+    ];
+  } else {
+    ys = [
+      Math.min(17, endY + 1),
+      endY,
+      Math.max(2, endY - 1),
+      endY,
+      Math.min(17, endY + 1),
+      endY
+    ];
+  }
+  const xs = [2, 12, 22, 32, 42, 52];
+  return ys.map((y, idx) => `${idx === 0 ? 'M' : 'L'}${xs[idx]} ${y}`).join(' ');
+}
 
 export function onSync(listener) {
   if (typeof listener === 'function') {
@@ -36,7 +77,11 @@ export function onSync(listener) {
   };
 }
 
-function notifySync(newState) {
+function notifySync(newState, force = false) {
+  let nextHash = '';
+  try { nextHash = JSON.stringify(newState); } catch (e) {}
+  if (!force && nextHash && nextHash === lastSyncHash) return;
+  if (nextHash) lastSyncHash = nextHash;
   syncListeners.forEach(fn => {
     try { fn(newState, isBackendLive); } catch (e) { console.error('Sync listener error:', e); }
   });
@@ -68,7 +113,20 @@ export async function fetchFullAdminState() {
     if (res.ok) {
       const json = await res.json();
       if (json && json.success && json.data) {
-        cachedState = json.data;
+        const prevRivers = (cachedState && Array.isArray(cachedState.rivers)) ? cachedState.rivers : [];
+        const dbRivers = Array.isArray(json.data.rivers) ? json.data.rivers : [];
+        let mergedRivers = dbRivers;
+        if (prevRivers.length > 0) {
+          mergedRivers = prevRivers.map(r => {
+            const ov = dbRivers.find(m => m && (m.id === r.id || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase())));
+            return ov ? { ...r, ...ov } : r;
+          });
+        }
+        const incomingWeather = json.data.weather;
+        const hasWeather = incomingWeather && typeof incomingWeather === 'object' && Object.keys(incomingWeather).length > 0;
+        const prevWeather = cachedState && cachedState.weather;
+        const mergedWeather = hasWeather ? incomingWeather : (prevWeather && Object.keys(prevWeather).length > 0 ? prevWeather : getDefaultSeed().weather);
+        cachedState = { ...json.data, rivers: mergedRivers, weather: mergedWeather };
         updatePulseIndicator(true);
         notifySync(cachedState);
         return cachedState;
@@ -220,6 +278,7 @@ export async function updateRiver(riverIndex, riverData) {
   const warning = Number(merged.warning) || (danger - 0.8);
   merged.barColor = cur >= danger ? '#dc2626' : (cur >= warning ? '#f97316' : '#16a34a');
   merged.status = cur >= danger ? 'CRITICAL_BREACH' : (cur >= warning ? 'WARNING_WATCH' : 'SAFE_FLOW');
+  merged.spark = buildRiverSparkPath(merged.trend, cur, danger);
   merged.lastUpdated = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST';
 
   if (cachedState.rivers[riverIndex]) {
@@ -227,7 +286,7 @@ export async function updateRiver(riverIndex, riverData) {
   } else {
     cachedState.rivers.push(merged);
   }
-  notifySync(cachedState);
+  notifySync(cachedState, true);
 
   try {
     const res = await fetch(`${API_BASE}/rivers`, {
@@ -321,6 +380,9 @@ export async function fetchLiveRiverTelemetry(basinId = 'bk') {
       const json = await res.json();
       if (json && json.success && Array.isArray(json.rivers) && json.rivers.length > 0) {
         if (!cachedState) cachedState = getDefaultSeed();
+        const nextRiversHash = JSON.stringify(json.rivers);
+        const changed = nextRiversHash !== lastRiversHash;
+        lastRiversHash = nextRiversHash;
         cachedState.rivers = json.rivers;
         cachedState.riverTelemetryMeta = {
           source: json.source,
@@ -328,7 +390,7 @@ export async function fetchLiveRiverTelemetry(basinId = 'bk') {
           timestamp: json.timestamp
         };
         updatePulseIndicator(true);
-        notifySync(cachedState);
+        if (changed) notifySync(cachedState);
         return json.rivers;
       }
     }

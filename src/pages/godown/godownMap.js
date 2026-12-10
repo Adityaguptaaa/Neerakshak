@@ -232,7 +232,11 @@ export function updateGodownMapAllocations(allocations = []) {
     allocations.forEach((alloc, idx) => {
       if (!alloc) return;
 
-      const isDispatched = alloc.status === 'Dispatched';
+      const isDispatched = alloc.status === 'Dispatched' ||
+        String(alloc.godownStatus || '').toLowerCase().includes('dispatched') ||
+        String(alloc.godownStatus || '').toLowerCase().includes('en-route') ||
+        Boolean(alloc.dispatchedDate) ||
+        (Boolean(alloc.refNo) && alloc.refNo !== '—' && alloc.refNo.startsWith('DSP-'));
       const isAboveDanger = alloc.isAboveDanger || 
                             alloc.severity === 'Critical' || 
                             alloc.priority === 'Critical' || 

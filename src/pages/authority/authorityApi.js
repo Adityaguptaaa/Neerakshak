@@ -41,7 +41,7 @@ function deduplicateAllocations(list = []) {
   const out = [];
   for (const item of list) {
     if (!item || item.isClosed || item.caseClosed) continue;
-    const key = String(item.village || item.destination || item.id || '').trim().toLowerCase();
+    const key = String(item.id || `${item.village || ''}-${item.timestamp || ''}`).trim().toLowerCase();
     if (key && seen.has(key)) continue;
     if (key) seen.add(key);
     out.push(item);
@@ -72,72 +72,46 @@ export async function fetchFullAuthorityState() {
 }
 
 // Request Decision (Approve / Reject)
-export async function confirmRequestDecisionApi(index, decision, reason) {
+export async function confirmRequestDecisionApi(reqIdOrIndex, decision, reason, assignDetails = {}) {
   if (!cachedState) cachedState = getDefaultAuthoritySeed();
 
-  // Optimistic local update
-  if (cachedState.requests && cachedState.requests[index]) {
-    const req = cachedState.requests[index];
-    req.status = decision;
-    req.reason = reason || `${decision} by DDMA`;
+  const targetReq = typeof reqIdOrIndex === 'number'
+    ? (cachedState.requests || [])[reqIdOrIndex]
+    : (cachedState.requests || []).find(r => r.id === reqIdOrIndex);
 
-    if (decision === 'Approved') {
-      if (!cachedState.allocations) cachedState.allocations = [];
-      const reqVillageClean = String(req.village || '').trim().toLowerCase();
-      const existingAlloc = cachedState.allocations.find(a => a.village && a.village.trim().toLowerCase() === reqVillageClean);
-      if (existingAlloc) {
-        existingAlloc.summary = req.items || existingAlloc.summary;
-        existingAlloc.godownStatus = 'Sent to Godown Manager • Preparing Dispatch';
-        existingAlloc.timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-      } else {
-        const newAlloc = {
-          id: `ALC-${Math.floor(520 + Math.random() * 80)}`,
-          village: req.village,
-          summary: req.items,
-          godownStatus: 'Sent to Godown Manager • Preparing Dispatch',
-          deliveryProgress: 25,
-          timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-          assignedGodown: 'Central Relief Godown – Mirza (Bay 1)',
-          vehicle: 'Heavy Relief Truck AS-01-EC-4210',
-          driver: 'Rajesh Das (+91 98640-21943)',
-          escortOfficer: 'District Police Escort Assigned',
-          timeline: [
-            { step: 'Field Request Approved', time: 'Just now', status: 'done', detail: `Request ${req.id} for ${req.village} approved per flood assessment.` },
-            { step: 'Godown Stock Picking', time: 'Pending', status: 'active', detail: 'Picking verified relief inventory at Central Godown.' },
-            { step: 'Vehicle Loading & Gatepass', time: 'Pending', status: 'pending', detail: 'Pallets loading & weighbridge inspection.' },
-            { step: 'Route Transit', time: 'Pending', status: 'pending', detail: 'Moving towards destination sector.' },
-            { step: 'Camp Delivery Receipt', time: 'Pending', status: 'pending', detail: 'Handover to Ground Officer.' }
-          ]
-        };
-        cachedState.allocations.unshift(newAlloc);
-  cachedState.allocations = deduplicateAllocations(cachedState.allocations);
-      }
-      cachedState.allocations = deduplicateAllocations(cachedState.allocations);
-    }
+  if (targetReq) {
+    targetReq.status = decision;
+    targetReq.isProcessed = true;
+    targetReq.reason = reason || `${decision} by DDMA`;
+    cachedState.requests = (cachedState.requests || []).filter(r => r.id !== targetReq.id);
 
     if (!cachedState.logs) cachedState.logs = [];
     cachedState.logs.unshift({
       id: `LOG-${Date.now().toString(36).toUpperCase()}`,
       time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
       actor: 'District Authority (DDMA)',
-      note: `${decision} request ${req.id} for ${req.village}. Reason: ${req.reason}`
+      note: `${decision} request ${targetReq.id} for ${targetReq.village} (${targetReq.items}).`
     });
-
     notifySync(cachedState);
   }
 
   try {
-    const targetReq = cachedState.requests && cachedState.requests[index];
-    await fetch(`${API_BASE}/requests`, {
+    const res = await fetch(`${API_BASE}/requests`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        index,
-        id: targetReq ? targetReq.id : undefined,
+        id: targetReq ? targetReq.id : reqIdOrIndex,
         decision,
-        reason
+        reason,
+        leadAgency: assignDetails.leadAgency || '',
+        leadOfficerName: assignDetails.leadOfficerName || '',
+        leadOfficerId: assignDetails.leadOfficerId || '',
+        leadOfficerContact: assignDetails.leadOfficerContact || ''
       })
     });
+    if (res.ok) {
+      await fetchFullAuthorityState();
+    }
   } catch (e) {
     console.warn('Backend request decision sync error:', e);
   }
@@ -145,154 +119,84 @@ export async function confirmRequestDecisionApi(index, decision, reason) {
   return cachedState;
 }
 
-// Direct Allocation to Godown (with Deduplication & Update)
-export async function allocateDirectResourcesApi(village, summary, officerDetails = {}) {
+// Direct Allocation to Godown (Real Officer & Inventory Persistence)
+export async function allocateDirectResourcesApi(village, summary, officerDetails = {}, counts = {}) {
   if (!cachedState) cachedState = getDefaultAuthoritySeed();
   if (!cachedState.allocations) cachedState.allocations = [];
 
   const villageClean = String(village || '').trim().toLowerCase();
-  const existing = cachedState.allocations.find(a => a.village && a.village.trim().toLowerCase() === villageClean);
+  const existing = cachedState.allocations.find(a =>
+    !a.isClosed && !a.caseClosed && a.status !== 'Dispatched' && !a.dispatchedDate &&
+    a.village && a.village.trim().toLowerCase() === villageClean
+  );
 
-  const leadAgency = officerDetails.leadAgency || officerDetails.agency || 'NDRF (1st Bn)';
-  const leadOfficerName = officerDetails.leadOfficerName || officerDetails.officerName || 'Inspector Rajesh Kalita';
-  const leadOfficerId = officerDetails.leadOfficerId || officerDetails.officerId || 'NDRF-1BN-842';
-  const leadOfficerContact = officerDetails.leadOfficerContact || officerDetails.officerContact || '+91 94350-12345';
+  const leadAgency = (officerDetails.leadAgency || officerDetails.agency || '').trim();
+  const leadOfficerName = (officerDetails.leadOfficerName || officerDetails.officerName || '').trim();
+  const leadOfficerId = (officerDetails.leadOfficerId || officerDetails.officerId || '').trim();
+  const leadOfficerContact = (officerDetails.leadOfficerContact || officerDetails.officerContact || '').trim();
 
   if (existing) {
     existing.summary = summary;
-    existing.godownStatus = 'Updated by Authority • Preparing Dispatch';
+    if (counts.boats !== undefined) existing.boats = Number(counts.boats) || 0;
+    if (counts.jackets !== undefined) { existing.jackets = Number(counts.jackets) || 0; existing.lifeJackets = existing.jackets; }
+    if (counts.food !== undefined) { existing.food = Number(counts.food) || 0; existing.foodPackets = existing.food; }
+    if (counts.meds !== undefined) { existing.meds = Number(counts.meds) || 0; existing.medicalKits = existing.meds; }
+    existing.godownStatus = 'Updated by Authority • Pending Godown Dispatch';
     existing.timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-    existing.leadAgency = leadAgency;
-    existing.leadOfficerName = leadOfficerName;
-    existing.leadOfficerId = leadOfficerId;
-    existing.leadOfficerContact = leadOfficerContact;
-    existing.escortOfficer = `${leadAgency} ${leadOfficerName}`;
-    if (!existing.timeline) existing.timeline = [];
-    existing.timeline.unshift({
-      step: 'Allocation Order Adjusted',
-      time: 'Just now',
-      status: 'done',
-      detail: `Emergency supplies updated by District Authority to: ${summary}. Assigned Escort: ${leadAgency} - ${leadOfficerName} (ID: ${leadOfficerId}).`
-    });
-
-    if (!cachedState.logs) cachedState.logs = [];
-    cachedState.logs.unshift({
-      id: `LOG-${Date.now().toString(36).toUpperCase()}`,
-      time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      actor: 'District Authority (DDMA)',
-      note: `Updated allocation (${summary}) for ${existing.village} (${existing.id}) with lead officer ${leadOfficerName}; notified Godown Manager.`
-    });
-
-    // Auto-update NDRF / SDRF Multi-Agency Coordination tab
-    if (!cachedState.coordinations) cachedState.coordinations = [];
-    const coordRec = {
-      id: `CORD-${Date.now().toString(36).toUpperCase()}`,
-      agency: leadAgency,
-      sector: existing.village,
-      commander: `${leadOfficerName} (ID: ${leadOfficerId})`,
-      contact: leadOfficerContact || 'VHF Ch-07 / DEOC Hotline',
-      strength: 'Lead Handover & Escort Column',
-      status: 'Assigned & Deployed',
-      update: `Allocated Relief Handover for ${existing.village}: ${summary}`,
-      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
-    };
-    const cIdx = cachedState.coordinations.findIndex(c => 
-      (c.sector && c.sector.toLowerCase() === villageClean) ||
-      (c.commander && c.commander.toLowerCase().includes(leadOfficerName.toLowerCase()))
-    );
-    if (cIdx >= 0) {
-      cachedState.coordinations[cIdx] = { ...cachedState.coordinations[cIdx], ...coordRec };
-    } else {
-      cachedState.coordinations.unshift(coordRec);
+    if (leadAgency) existing.leadAgency = leadAgency;
+    if (leadOfficerName) existing.leadOfficerName = leadOfficerName;
+    if (leadOfficerId) existing.leadOfficerId = leadOfficerId;
+    if (leadOfficerContact) existing.leadOfficerContact = leadOfficerContact;
+    if (leadAgency || leadOfficerName) {
+      existing.escortOfficer = [leadAgency, leadOfficerName].filter(Boolean).join(' • ');
     }
 
-    notifySync(cachedState);
-
     try {
-      await Promise.all([
-        fetch(`${API_BASE}/allocations`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(existing)
-        }),
-        fetch(`${API_BASE}/coordinations`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(coordRec)
-        })
-      ]);
+      await fetch(`${API_BASE}/allocations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(existing)
+      });
+      await fetchFullAuthorityState();
     } catch (e) {
       console.warn('Backend allocation sync notice:', e);
     }
-
     return existing;
   }
 
   const newAlloc = {
-    id: `ALC-${Math.floor(530 + Math.random() * 70)}`,
+    id: `ALC-${Date.now().toString(36).slice(-5).toUpperCase()}`,
     village,
     summary,
+    boats: Number(counts.boats) || 0,
+    jackets: Number(counts.jackets) || 0,
+    lifeJackets: Number(counts.jackets) || 0,
+    food: Number(counts.food) || 0,
+    foodPackets: Number(counts.food) || 0,
+    meds: Number(counts.meds) || 0,
+    medicalKits: Number(counts.meds) || 0,
+    tents: Number(counts.tents) || 0,
     godownStatus: 'Sent to Godown Manager • Awaiting Dispatch',
     deliveryProgress: 25,
     timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-    assignedGodown: 'Central Relief Godown – Mirza (Bay 2)',
-    vehicle: 'Heavy Truck AS-01-EC-4210 (6-Ton Swaraj)',
-    driver: 'Rajesh Das (Ph: +91 98640-21943)',
-    escortOfficer: `${leadAgency} ${leadOfficerName}`,
+    assignedGodown: 'Central Relief Godown',
+    escortOfficer: [leadAgency, leadOfficerName].filter(Boolean).join(' • ') || 'Pending Escort Assignment',
     leadAgency,
     leadOfficerName,
     leadOfficerId,
-    leadOfficerContact,
-    timeline: [
-      { step: 'DDMA Allocation Approved', time: 'Just now', status: 'done', detail: `Direct allocation (${summary}) approved by Authority. Designated lead officer: ${leadAgency} - ${leadOfficerName} (Badge/ID: ${leadOfficerId}). Transmitted to Godown.` },
-      { step: 'Stock Verification & Staging', time: 'In Progress', status: 'active', detail: 'Godown warehouse crew picking verified stock from storage racks.' },
-      { step: 'Vehicle Dispatch & Gate Pass', time: 'Pending', status: 'pending', detail: 'Pallets loading & security checkpoint clearance.' },
-      { step: 'Route Checkpoint Crossing', time: 'Pending', status: 'pending', detail: 'Transit via high-water bypass bridge towards destination.' },
-      { step: 'Camp Intake & Final Distribution', time: 'Pending', status: 'pending', detail: 'Handover to Ground Officer and receipt acknowledgement.' }
-    ]
+    leadOfficerContact
   };
 
   cachedState.allocations.unshift(newAlloc);
-  cachedState.allocations = deduplicateAllocations(cachedState.allocations);
-
-  // Auto-log in NDRF & SDRF Coordination tab
-  if (!cachedState.coordinations) cachedState.coordinations = [];
-  const coordRec = {
-    id: `CORD-${Math.floor(105 + Math.random() * 90)}`,
-    agency: leadAgency,
-    sector: village,
-    commander: `${leadOfficerName} (ID: ${leadOfficerId})`,
-    contact: leadOfficerContact || 'VHF Ch-07 / DEOC Hotline',
-    strength: 'Designated Field Handover Escort',
-    status: 'Assigned & Deployed',
-    update: `Direct DDMA Allocation for ${village}: ${summary}. Lead Handover Officer assigned.`,
-    timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
-  };
-  cachedState.coordinations.unshift(coordRec);
-
-  if (!cachedState.logs) cachedState.logs = [];
-  cachedState.logs.unshift({
-    id: `LOG-${Date.now().toString(36).toUpperCase()}`,
-    time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-    actor: 'District Authority (DDMA)',
-    note: `Direct allocation (${summary}) assigned to ${village} and forwarded to Godown.`
-  });
-
   notifySync(cachedState);
 
   try {
-    await Promise.all([
-      fetch(`${API_BASE}/allocations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newAlloc)
-      }),
-      fetch(`${API_BASE}/coordinations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(coordRec)
-      })
-    ]);
+    await fetch(`${API_BASE}/allocations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newAlloc)
+    });
+    await fetchFullAuthorityState();
   } catch (e) {
     console.warn('Backend allocation sync error:', e);
   }
@@ -301,18 +205,19 @@ export async function allocateDirectResourcesApi(village, summary, officerDetail
 }
 
 // NDRF / SDRF Multi-Agency Coordination Log
-export async function logCoordinationApi(agency, sector, update, commander = '', contact = '', strength = '', status = 'Deployed On Water') {
+export async function logCoordinationApi(agency, sector, update, commander = '', contact = '', strength = '', status = 'Deployed On Water', inventorySummary = '') {
   if (!cachedState) cachedState = getDefaultAuthoritySeed();
 
   const record = {
-    id: `CORD-${Math.floor(105 + Math.random() * 90)}`,
+    id: `CORD-${Date.now().toString(36).slice(-5).toUpperCase()}`,
     agency,
     sector,
     update,
-    commander: commander || 'Field Incident Commander',
-    contact: contact || 'VHF Ch-07 / DEOC Hotline',
-    strength: strength || 'Tactical Personnel Unit',
+    commander: commander || 'Assigned Officer',
+    contact: contact || 'DEOC Channel',
+    strength: strength || '',
     status: status || 'Deployed On Water',
+    inventorySummary,
     callLog: update,
     timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
   };
@@ -325,7 +230,7 @@ export async function logCoordinationApi(agency, sector, update, commander = '',
     id: `LOG-${Date.now().toString(36).toUpperCase()}`,
     time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
     actor: 'District Authority (DDMA)',
-    note: `Logged ${agency} (${record.commander}) coordination update for ${sector}.`
+    note: `Logged ${agency} (${record.commander}) deployment for ${sector}.`
   });
 
   notifySync(cachedState);

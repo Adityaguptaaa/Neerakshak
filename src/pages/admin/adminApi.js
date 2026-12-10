@@ -68,7 +68,16 @@ export async function fetchFullAdminState() {
     if (res.ok) {
       const json = await res.json();
       if (json && json.success && json.data) {
-        cachedState = json.data;
+        const prevRivers = (cachedState && Array.isArray(cachedState.rivers)) ? cachedState.rivers : [];
+        const dbRivers = Array.isArray(json.data.rivers) ? json.data.rivers : [];
+        let mergedRivers = dbRivers;
+        if (prevRivers.length > 0) {
+          mergedRivers = prevRivers.map(r => {
+            const ov = dbRivers.find(m => m && (m.id === r.id || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase())));
+            return ov ? { ...r, ...ov } : r;
+          });
+        }
+        cachedState = { ...json.data, rivers: mergedRivers };
         updatePulseIndicator(true);
         notifySync(cachedState);
         return cachedState;

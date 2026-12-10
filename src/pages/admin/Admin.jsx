@@ -768,7 +768,7 @@ const markup = (
               <div className="form-group">
                 <label>Current Water Level (m) *</label>
                 {" "}
-                <input type="number" step="0.1" id="inpRiverLevel" className="form-control" required />
+                <input type="number" step="0.01" id="inpRiverLevel" className="form-control" required />
               </div>
               <div className="form-group">
                 <label>Flow Trend</label>

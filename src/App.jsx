@@ -55,7 +55,7 @@ const legacy = {
   '/1index.html': '/', '/index.html': '/', '/2admin.html': '/admin', '/3authority.html': '/authority',
   '/4godown.html': '/godown', '/5groundofficer.html': '/ground-officer', '/6monitoring.html': '/monitoring',
   '/login.html': '/login',
-};+
+};
 
 function currentPath() {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';

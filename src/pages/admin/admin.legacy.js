@@ -923,7 +923,7 @@ export default function initAdminPage() {
       lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
     };
 
-    const cached = getCurrentAdminState();
+    const cached = getCurrentState();
     if (cached) {
       if (!Array.isArray(cached.rivers) || !cached.rivers[i]) {
         cached.rivers = [...state.rivers];
@@ -1221,7 +1221,7 @@ export default function initAdminPage() {
             ...data,
             rivers: mergedRivers
           };
-          const cached = getCurrentAdminState();
+          const cached = getCurrentState();
           if (cached) cached.rivers = mergedRivers;
           window.adminState = state;
           renderAllCards();
@@ -1231,12 +1231,22 @@ export default function initAdminPage() {
       // 7. Start real-time sync with backend (always reflect updated rivers from newState!)
       startRealtimeSync();
       onSync((newState) => {
-        const incomingRivers = (newState && Array.isArray(newState.rivers) && newState.rivers.length > 0)
-          ? newState.rivers
-          : (state.rivers && state.rivers.length > 0 ? state.rivers : ((userBasin && userBasin.rivers) || []));
+        const baseList = (state.rivers && state.rivers.length > 0)
+          ? state.rivers
+          : ((userBasin && userBasin.rivers) || []);
+        const incoming = (newState && Array.isArray(newState.rivers)) ? newState.rivers : [];
+        let mergedRivers = baseList;
+        if (baseList.length > 0 && incoming.length > 0) {
+          mergedRivers = baseList.map(r => {
+            const match = incoming.find(m => m && (m.id === r.id || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase())));
+            return match ? { ...r, ...match } : r;
+          });
+        } else if (incoming.length > 0) {
+          mergedRivers = incoming;
+        }
         state = {
           ...newState,
-          rivers: incomingRivers
+          rivers: mergedRivers
         };
         window.adminState = state;
         renderAllCards();

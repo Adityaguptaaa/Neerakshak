@@ -345,17 +345,37 @@ export const adminDb = {
   },
 
   async updateRiver(riverData) {
+    const cur = Number(riverData.current);
+    const danger = Number(riverData.danger) || 70;
+    const warning = Number(riverData.warning) || (danger - 0.8);
+    const isDanger = cur >= danger;
+    const isWarning = !isDanger && cur >= warning;
+    const barColor = riverData.barColor || (isDanger ? '#dc2626' : (isWarning ? '#f97316' : '#16a34a'));
+    const status = riverData.status || (isDanger ? 'CRITICAL_BREACH' : (isWarning ? 'WARNING_WATCH' : 'SAFE_FLOW'));
+
     const river = {
-      id: riverData.id,
-      name: riverData.name,
-      current: Number(riverData.current),
-      danger: Number(riverData.danger),
+      id: riverData.id || String(riverData.name || 'river').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: riverData.name || 'River Station',
+      basin: riverData.basin || '',
+      state: riverData.state || '',
+      station: riverData.station || '',
+      stationCode: riverData.stationCode || '',
+      current: cur,
+      danger,
+      warning,
+      unit: riverData.unit || 'm',
       trend: riverData.trend || 'Steady',
-      barColor: riverData.barColor || '#16a34a',
-      spark: riverData.spark || ''
+      barColor,
+      status,
+      dischargeFormatted: riverData.dischargeFormatted || '',
+      spark: riverData.spark || '',
+      isManualOverride: true,
+      source: 'Admin Manual CWC Log',
+      lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
+      updatedAt: new Date().toISOString()
     };
     if (!cache.admin.rivers) cache.admin.rivers = [];
-    const idx = cache.admin.rivers.findIndex(r => r.id === river.id);
+    const idx = cache.admin.rivers.findIndex(r => r.id === river.id || (r.name && river.name && r.name.toLowerCase() === river.name.toLowerCase()));
     if (idx >= 0) cache.admin.rivers[idx] = { ...cache.admin.rivers[idx], ...river };
     else cache.admin.rivers.push(river);
 
@@ -365,6 +385,14 @@ export const adminDb = {
         await db.collection('rivers').updateOne({ id: river.id }, { $set: river }, { upsert: true });
       } catch (e) {}
     }
+
+    try {
+      const { riverTelemetryService } = await import('../admin/riverTelemetryService.js');
+      if (riverTelemetryService && typeof riverTelemetryService.invalidateBasinCache === 'function') {
+        riverTelemetryService.invalidateBasinCache();
+      }
+    } catch (e) {}
+
     return river;
   }
 };

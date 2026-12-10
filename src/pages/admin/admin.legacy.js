@@ -873,12 +873,23 @@ export default function initAdminPage() {
   // --- RIVER GAUGE UPDATE ---
   function openRiverModal() {
     const sel = document.getElementById('inpRiverSelect');
+    const levelInp = document.getElementById('inpRiverLevel');
+    const trendSel = document.getElementById('inpRiverTrend');
     if (!state.rivers || state.rivers.length === 0) {
       sel.innerHTML = '<option value="" disabled selected>No rivers connected</option>';
-      document.getElementById('inpRiverLevel').value = '';
+      if (levelInp) levelInp.value = '';
     } else {
       sel.innerHTML = state.rivers.map((r, i) => `<option value="${i}">${r.name}</option>`).join('');
-      document.getElementById('inpRiverLevel').value = state.rivers[0].current;
+      if (levelInp) levelInp.value = state.rivers[0].current;
+      if (trendSel && state.rivers[0].trend) trendSel.value = state.rivers[0].trend;
+      sel.onchange = () => {
+        const idx = Number(sel.value);
+        const r = state.rivers[idx];
+        if (r) {
+          if (levelInp) levelInp.value = r.current;
+          if (trendSel && r.trend) trendSel.value = r.trend;
+        }
+      };
     }
     document.getElementById('riverModal').classList.add('open');
   }
@@ -892,14 +903,46 @@ export default function initAdminPage() {
       return;
     }
     const i = Number(sel.value);
-    if (!state.rivers[i]) return;
+    const targetRiver = state.rivers[i];
+    if (!targetRiver) return;
+
     const current = Number(document.getElementById('inpRiverLevel').value);
     const trend = document.getElementById('inpRiverTrend').value;
-    
+    const danger = Number(targetRiver.danger) || 70;
+    const warning = Number(targetRiver.warning) || (danger - 0.8);
+    const barColor = current >= danger ? '#dc2626' : (current >= warning ? '#f97316' : '#16a34a');
+
+    // Update local state immediately and persist to cachedState + MongoDB
+    state.rivers[i] = {
+      ...targetRiver,
+      current,
+      trend,
+      barColor,
+      isManualOverride: true,
+      source: 'Admin Manual CWC Log',
+      lastUpdated: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST'
+    };
+
+    const cached = getCurrentAdminState();
+    if (cached) {
+      if (!Array.isArray(cached.rivers) || !cached.rivers[i]) {
+        cached.rivers = [...state.rivers];
+      } else {
+        cached.rivers[i] = { ...state.rivers[i] };
+      }
+    }
+
     closeModal('riverModal');
-    await updateRiverApi(i, { current, trend });
     renderAllCards();
-    showToast(`Updated ${state.rivers[i].name} reading in database.`);
+
+    await updateRiverApi(i, {
+      ...state.rivers[i],
+      current,
+      trend,
+      barColor
+    });
+    renderAllCards();
+    showToast(`Updated ${state.rivers[i].name} to ${current.toFixed(2)}m (${trend}).`);
   }
 
   // --- WEATHER UPDATE (AREA-WISE DETAILED) ---
@@ -1165,24 +1208,35 @@ export default function initAdminPage() {
       window.adminState = state;
       renderAllCards();
 
-      // 6. Fetch full state from Next.js backend & render
+      // 6. Fetch full state from Next.js backend & render (preserving manual river overrides)
       fetchFullAdminState().then(data => {
         if (data) {
+          const baseRivers = (userBasin && userBasin.rivers) || state.rivers || [];
+          const dbOverrides = Array.isArray(data.rivers) ? data.rivers.filter(r => r && r.isManualOverride) : [];
+          const mergedRivers = baseRivers.map(r => {
+            const ov = dbOverrides.find(m => m.id === r.id || (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase()));
+            return ov ? { ...r, ...ov } : r;
+          });
           state = {
             ...data,
-            rivers: (userBasin && userBasin.rivers) || state.rivers // Preserve real basin river gauges
+            rivers: mergedRivers
           };
+          const cached = getCurrentAdminState();
+          if (cached) cached.rivers = mergedRivers;
           window.adminState = state;
           renderAllCards();
         }
       }).catch(err => console.warn('Backend state fetch notice:', err));
 
-      // 7. Start real-time sync with backend
+      // 7. Start real-time sync with backend (always reflect updated rivers from newState!)
       startRealtimeSync();
       onSync((newState) => {
+        const incomingRivers = (newState && Array.isArray(newState.rivers) && newState.rivers.length > 0)
+          ? newState.rivers
+          : (state.rivers && state.rivers.length > 0 ? state.rivers : ((userBasin && userBasin.rivers) || []));
         state = {
           ...newState,
-          rivers: state.rivers && state.rivers.length > 0 ? state.rivers : ((userBasin && userBasin.rivers) || [])
+          rivers: incomingRivers
         };
         window.adminState = state;
         renderAllCards();

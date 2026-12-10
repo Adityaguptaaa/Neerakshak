@@ -417,8 +417,17 @@ async function fetchStationTelemetry(station) {
 }
 
 export const riverTelemetryService = {
+  invalidateBasinCache(basinId = null) {
+    if (basinId) {
+      telemetryCache.delete(`basin_${String(basinId).toLowerCase()}`);
+    } else {
+      telemetryCache.clear();
+    }
+  },
+
   /**
    * Get real-time river telemetry for a specific river basin ('bk', 'ab', etc.)
+   * Merges any Admin manual river gauge logs from MongoDB/cache on top of live GloFAS readings.
    */
   async getLiveBasinRivers(basinId = 'bk') {
     const cleanBasin = (basinId || 'bk').toLowerCase();
@@ -426,23 +435,64 @@ export const riverTelemetryService = {
 
     const cacheKey = `basin_${cleanBasin}`;
     const cached = telemetryCache.get(cacheKey);
+    let baseResult = null;
     if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-      return cached.data;
+      baseResult = cached.data;
+    } else {
+      // Fetch all river stations in parallel
+      const telemetryPromises = stations.map(st => fetchStationTelemetry(st));
+      const liveRivers = await Promise.all(telemetryPromises);
+
+      baseResult = {
+        success: true,
+        basinId: cleanBasin,
+        source: 'Open-Meteo GloFAS & Central Water Commission (CWC)',
+        timestamp: new Date().toISOString(),
+        rivers: liveRivers
+      };
+
+      telemetryCache.set(cacheKey, { timestamp: Date.now(), data: baseResult });
     }
 
-    // Fetch all river stations in parallel
-    const telemetryPromises = stations.map(st => fetchStationTelemetry(st));
-    const liveRivers = await Promise.all(telemetryPromises);
+    // Apply Admin manual gauge overrides if recorded in MongoDB or adminDb cache
+    let manualRivers = [];
+    try {
+      const { adminDb } = await import('../lib/db.js');
+      const adminState = await adminDb.getState();
+      manualRivers = (adminState && Array.isArray(adminState.rivers)) ? adminState.rivers.filter(r => r && r.isManualOverride) : [];
+    } catch (e) {}
 
-    const result = {
-      success: true,
-      basinId: cleanBasin,
-      source: 'Open-Meteo GloFAS & Central Water Commission (CWC)',
-      timestamp: new Date().toISOString(),
-      rivers: liveRivers
+    if (manualRivers.length === 0) {
+      return baseResult;
+    }
+
+    const mergedRivers = (baseResult.rivers || []).map(r => {
+      const override = manualRivers.find(m =>
+        (m.id && r.id && m.id === r.id) ||
+        (m.name && r.name && m.name.toLowerCase() === r.name.toLowerCase())
+      );
+      if (!override) return r;
+      const cur = !isNaN(Number(override.current)) ? Number(override.current) : r.current;
+      const dang = !isNaN(Number(override.danger)) ? Number(override.danger) : r.danger;
+      const warn = !isNaN(Number(override.warning)) ? Number(override.warning) : r.warning;
+      const isDanger = cur >= dang;
+      const isWarn = !isDanger && cur >= warn;
+      return {
+        ...r,
+        current: cur,
+        danger: dang,
+        trend: override.trend || r.trend,
+        barColor: isDanger ? '#dc2626' : (isWarn ? '#f97316' : '#16a34a'),
+        status: isDanger ? 'CRITICAL_BREACH' : (isWarn ? 'WARNING_WATCH' : 'SAFE_FLOW'),
+        source: override.source || 'Admin Manual CWC Log',
+        isManualOverride: true,
+        lastUpdated: override.lastUpdated || r.lastUpdated
+      };
+    });
+
+    return {
+      ...baseResult,
+      rivers: mergedRivers
     };
-
-    telemetryCache.set(cacheKey, { timestamp: Date.now(), data: result });
-    return result;
   }
 };

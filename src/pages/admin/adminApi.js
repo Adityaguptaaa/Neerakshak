@@ -211,19 +211,38 @@ export async function deleteAlert(indexOrId) {
 // --- RIVER UPDATE ---
 export async function updateRiver(riverIndex, riverData) {
   if (!cachedState) cachedState = getDefaultSeed();
+  if (!Array.isArray(cachedState.rivers)) cachedState.rivers = [];
+
+  const target = cachedState.rivers[riverIndex] || {};
+  const merged = { ...target, ...riverData, isManualOverride: true, source: 'Admin Manual CWC Log' };
+  const cur = Number(merged.current);
+  const danger = Number(merged.danger) || 70;
+  const warning = Number(merged.warning) || (danger - 0.8);
+  merged.barColor = cur >= danger ? '#dc2626' : (cur >= warning ? '#f97316' : '#16a34a');
+  merged.status = cur >= danger ? 'CRITICAL_BREACH' : (cur >= warning ? 'WARNING_WATCH' : 'SAFE_FLOW');
+  merged.lastUpdated = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST';
+
   if (cachedState.rivers[riverIndex]) {
-    cachedState.rivers[riverIndex] = { ...cachedState.rivers[riverIndex], ...riverData };
+    cachedState.rivers[riverIndex] = merged;
+  } else {
+    cachedState.rivers.push(merged);
   }
   notifySync(cachedState);
 
   try {
-    const target = cachedState.rivers[riverIndex];
-    await fetch(`${API_BASE}/rivers`, {
+    const res = await fetch(`${API_BASE}/rivers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...target, ...riverData })
+      body: JSON.stringify(merged)
     });
-    updatePulseIndicator(true);
+    if (res.ok) {
+      const json = await res.json();
+      if (json && json.data && cachedState.rivers[riverIndex]) {
+        cachedState.rivers[riverIndex] = { ...cachedState.rivers[riverIndex], ...json.data };
+        notifySync(cachedState);
+      }
+      updatePulseIndicator(true);
+    }
   } catch (e) {
     updatePulseIndicator(false);
   }

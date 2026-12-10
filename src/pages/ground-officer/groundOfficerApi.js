@@ -122,6 +122,16 @@ export async function verifyPhysicalDeliveryApi(verificationData) {
     d.shortage = shortage;
     d.status = status;
     d.remarks = `[GO-KAM-04] ${verificationData.remarks || 'Physical delivery verified'}`;
+    const c = verificationData.itemCounts;
+    if (c && Array.isArray(d.itemBreakdown)) {
+      const recvArr = [c.boatsRecv, c.jacketsRecv, c.foodRecv, c.medsRecv];
+      const dmgArr = [c.boatsDmg, c.jacketsDmg, c.foodDmg, c.medsDmg];
+      d.itemBreakdown = d.itemBreakdown.map((it, idx) => {
+        const r = Math.max(0, Number(recvArr[idx] ?? 0));
+        const dm = Math.max(0, Number(dmgArr[idx] ?? 0));
+        return { ...it, received: r, damaged: dm, shortage: Math.max(0, (Number(it.dispatched) || 0) - r) };
+      });
+    }
     notifySync(cachedState);
   }
 
@@ -135,6 +145,7 @@ export async function verifyPhysicalDeliveryApi(verificationData) {
       });
       if (res.ok) {
         const json = await res.json();
+        await fetchFullGroundState();
         if (json.data) return json.data;
       }
     } catch (e) {}
@@ -256,25 +267,28 @@ export async function submitReturnVerificationApi(returnData) {
   if (!cachedState) cachedState = getDefaultGroundSeed();
   if (!cachedState.returns) cachedState.returns = [];
 
-  const boatsGood = Number(returnData.boatsGood ?? 2);
-  const boatsDamaged = Number(returnData.boatsDamaged ?? 1);
-  const boatsMissing = Number(returnData.boatsMissing ?? 0);
-  const jacketsGood = Number(returnData.jacketsGood ?? 31);
-  const jacketsDamaged = Number(returnData.jacketsDamaged ?? 1);
-  const jacketsMissing = Number(returnData.jacketsMissing ?? 1);
-  const tentsGood = Number(returnData.tentsGood ?? 11);
-  const tentsDamaged = Number(returnData.tentsDamaged ?? 1);
-  const tentsMissing = Number(returnData.tentsMissing ?? 0);
+  const boatsGood = Math.max(0, Number(returnData.boatsGood ?? 0));
+  const boatsDamaged = Math.max(0, Number(returnData.boatsDamaged ?? 0));
+  const boatsMissing = Math.max(0, Number(returnData.boatsMissing ?? 0));
+  const jacketsGood = Math.max(0, Number(returnData.jacketsGood ?? 0));
+  const jacketsDamaged = Math.max(0, Number(returnData.jacketsDamaged ?? 0));
+  const jacketsMissing = Math.max(0, Number(returnData.jacketsMissing ?? 0));
+  const tentsGood = Math.max(0, Number(returnData.tentsGood ?? 0));
+  const tentsDamaged = Math.max(0, Number(returnData.tentsDamaged ?? 0));
+  const tentsMissing = Math.max(0, Number(returnData.tentsMissing ?? 0));
 
   const totalGood = boatsGood + jacketsGood + tentsGood;
   const totalDamaged = boatsDamaged + jacketsDamaged + tentsDamaged;
   const totalMissing = boatsMissing + jacketsMissing + tentsMissing;
 
-  const localRet = {
-    retId: 'RV-' + Math.floor(110 + Math.random() * 880),
+  const payload = {
+    retId: returnData.retId || `RET-${Date.now().toString(36).toUpperCase()}`,
     item: returnData.item || `Relief Consignment Equipment (${returnData.location})`,
     location: returnData.location,
     area: returnData.location,
+    boatsDispatched: Number(returnData.boatsDispatched ?? 0),
+    jacketsDispatched: Number(returnData.jacketsDispatched ?? 0),
+    tentsDispatched: Number(returnData.tentsDispatched ?? 0),
     good: totalGood,
     damaged: totalDamaged,
     missing: totalMissing,
@@ -287,19 +301,9 @@ export async function submitReturnVerificationApi(returnData) {
     tentsGood,
     tentsDamaged,
     tentsMissing,
-    remarks: returnData.remarks || 'Condition verified on ground',
-    time: 'Just now (GO-KAM-04)',
-    canReturnInput: true,
-    groundVerified: true
+    remarks: (returnData.remarks || '').trim(),
+    officer: returnData.officer || 'Bhaskar Jyoti Das (GO-KAM-04)'
   };
-
-  const existingIdx = cachedState.returns.findIndex(r => r.location === returnData.location || r.area === returnData.location);
-  if (existingIdx !== -1) {
-    cachedState.returns[existingIdx] = { ...cachedState.returns[existingIdx], ...localRet };
-  } else {
-    cachedState.returns.unshift(localRet);
-  }
-  notifySync(cachedState);
 
   const endpoints = [`${API_BASE}/returns`, `${API_FALLBACK}/returns`];
   for (const url of endpoints) {
@@ -307,16 +311,21 @@ export async function submitReturnVerificationApi(returnData) {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(localRet)
+        body: JSON.stringify(payload)
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.data) return json.data;
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        if (res.status === 400) throw new Error(json.error || 'Invalid return data');
+        continue;
       }
-    } catch (e) {}
+      await fetchFullGroundState();
+      return json.data || payload;
+    } catch (e) {
+      if (e.message && !e.message.includes('fetch')) throw e;
+    }
   }
 
-  return localRet;
+  return payload;
 }
 
 /**

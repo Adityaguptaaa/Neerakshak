@@ -134,10 +134,20 @@ const markup = (
             <span className="rail-badge-count" id="navTrackBadge">0</span>
           </button>
           {" "}
-          <button className="rail-btn auth-nav-btn" data-tab="ndrf-coord" onClick={(event) => window.switchAuthTab('ndrf-coord', event.currentTarget)} title={"NDRF & SDRF Coordination"}>
+          <button className="rail-btn auth-nav-btn" data-tab="ndrf-coord" onClick={(event) => window.switchAuthTab('ndrf-coord', event.currentTarget)} title={"NDRF Officer & Resource Assignments"}>
             <i className="fas fa-life-ring"></i>
             {" "}
-            <span>NDRF/SDRF</span>
+            <span>NDRF</span>
+            {" "}
+            <span className="rail-badge-count" id="navNdrfBadge">0</span>
+          </button>
+          {" "}
+          <button className="rail-btn auth-nav-btn" data-tab="sdrf-coord" onClick={(event) => window.switchAuthTab('sdrf-coord', event.currentTarget)} title={"SDRF Officer & Resource Assignments"}>
+            <i className="fas fa-shield-halved"></i>
+            {" "}
+            <span>SDRF</span>
+            {" "}
+            <span className="rail-badge-count" id="navSdrfBadge">0</span>
           </button>
           {" "}
           <button className="rail-btn auth-nav-btn" data-tab="reports-logs" onClick={(event) => window.switchAuthTab('reports-logs', event.currentTarget)} title={"Audit Notifications & Action Stream"}>
@@ -268,16 +278,9 @@ const markup = (
               <div className="card-head">
                 <h2>
                   <i className="fas fa-clipboard-check" style={{ color: "var(--foliage-mid)" }}></i>
-                  {" Field Resource Requests & Approval Desk"}
+                  {" Pending Field Resource Requests & Approval Desk"}
                 </h2>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                  <select id="requestStatusFilter" className="form-control" style={{ padding: "4px 10px", fontSize: "11.5px", width: "auto" }} onChange={() => window.renderAllAuthorityViews && window.renderAllAuthorityViews()}>
-                    <option value="ALL">All Requests</option>
-                    <option value="Pending">Pending Approvals Only</option>
-                    <option value="Approved">Approved Requests</option>
-                    <option value="Rejected">Rejected Requests</option>
-                  </select>
-                </div>
+                <span style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>Approved requests transmit full quantities directly to Godown Manager</span>
               </div>
               <div className="cards-grid-2" id="allRequestsGrid"></div>
             </div>
@@ -298,21 +301,39 @@ const markup = (
             </div>
           </div>
           {/* ===============================================================
-                 SECTION 8: NDRF / SDRF COORDINATION
+                 SECTION 8A: NDRF REAL DEPLOYMENTS & OFFICER INVENTORY ASSIGNMENTS
                  =============================================================== */}
           <div className="tab-view-pane" id="tab-ndrf-coord">
             <div className="aqua-card">
               <div className="card-head">
                 <h2>
                   <i className="fas fa-life-ring" style={{ color: "var(--river-blue)" }}></i>
-                  {" NDRF / SDRF Official Channel Coordination Records"}
+                  {" NDRF Assigned Officers & Resource Inventory Deployments"}
                 </h2>
-                <button className="btn-card-action" onClick={(event) => window.openCoordModal()}>
+                <button type="button" className="btn-card-action" onClick={() => window.openCoordModal('NDRF')}>
                   <i className="fas fa-plus"></i>
-                  {" Log Official Coordination"}
+                  {" Log NDRF Assignment"}
                 </button>
               </div>
-              <div className="cards-grid-2" id="coordRecordsGrid"></div>
+              <div className="cards-grid-2" id="ndrfRecordsGrid"></div>
+            </div>
+          </div>
+          {/* ===============================================================
+                 SECTION 8B: SDRF REAL DEPLOYMENTS & OFFICER INVENTORY ASSIGNMENTS
+                 =============================================================== */}
+          <div className="tab-view-pane" id="tab-sdrf-coord">
+            <div className="aqua-card">
+              <div className="card-head">
+                <h2>
+                  <i className="fas fa-shield-halved" style={{ color: "#0284c7" }}></i>
+                  {" SDRF Assigned Officers & Resource Inventory Deployments"}
+                </h2>
+                <button type="button" className="btn-card-action" onClick={() => window.openCoordModal('SDRF')}>
+                  <i className="fas fa-plus"></i>
+                  {" Log SDRF Assignment"}
+                </button>
+              </div>
+              <div className="cards-grid-2" id="sdrfRecordsGrid"></div>
             </div>
           </div>
           {/* ===============================================================
@@ -423,7 +444,7 @@ const markup = (
                 <i className="fas fa-location-crosshairs" style={{ color: "#dc2626" }}></i>
                 {" Selected Village"}
               </h2>
-              <span style={{ fontSize: "11px", fontWeight: "700", color: "var(--river-blue)", cursor: "pointer" }} onClick={(event) => window.switchAuthTab('area-details', document.querySelector('[data-tab=area-details]'))}>Assess →</span>
+              <span style={{ fontSize: "11px", fontWeight: "700", color: "var(--river-blue)", cursor: "pointer" }} onClick={() => window.switchAuthTab('dashboard', document.querySelector('[data-tab=dashboard]'))}>Assess →</span>
             </div>
             <div id="rightSelectedVillageBox"></div>
           </div>
@@ -469,10 +490,36 @@ const markup = (
             </button>
           </div>
           <form onSubmit={(event) => window.confirmRequestDecision(event)}>
-            <input type="hidden" id="decReqIdx" />
+            <input type="hidden" id="decReqId" />
             {" "}
             <input type="hidden" id="decType" />
             <div id="decSummaryBox" style={{ background: "#f0f7fe", padding: "10px", borderRadius: "8px", fontSize: "12px", marginBottom: "10px" }}></div>
+            <div id="decAssignBox" style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: "8px", padding: "10px", marginBottom: "10px" }}>
+              <div style={{ fontSize: "11.5px", fontWeight: "700", color: "var(--navy-deep)", marginBottom: "6px" }}>Assign Escort Force & Officer (Syncs to NDRF / SDRF Tab)</div>
+              <div className="form-grid-2">
+                <div className="form-group">
+                  <label>Assigned Force *</label>
+                  <select id="decLeadAgency" className="form-control">
+                    <option value="NDRF">NDRF</option>
+                    <option value="SDRF">SDRF</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Assigned Officer Name *</label>
+                  <input type="text" id="decLeadOfficer" className="form-control" placeholder="Enter officer name" />
+                </div>
+              </div>
+              <div className="form-grid-2">
+                <div className="form-group">
+                  <label>Officer Badge / Unit ID</label>
+                  <input type="text" id="decLeadId" className="form-control" placeholder="e.g. NDRF-UNIT-04" />
+                </div>
+                <div className="form-group">
+                  <label>Contact / VHF</label>
+                  <input type="text" id="decLeadContact" className="form-control" placeholder="Phone or VHF channel" />
+                </div>
+              </div>
+            </div>
             <div className="form-group">
               <label id="decReasonLbl">Official Approval Note / Rejection Reason *</label>
               {" "}
@@ -486,7 +533,7 @@ const markup = (
         <div className="modal-box" onClick={(event) => event.stopPropagation()}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
             <h3 style={{ margin: "0", fontSize: "16px", color: "var(--navy-deep)" }}>{"Allocate Resources & Notify Godown Manager"}</h3>
-            <button onClick={(event) => window.closeModal('directAllocModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
+            <button type="button" onClick={(event) => window.closeModal('directAllocModal')} style={{ border: "none", background: "#e2e8f0", width: "28px", height: "28px", borderRadius: "50%", cursor: "pointer" }}>
               <i className="fas fa-times"></i>
             </button>
           </div>
@@ -500,24 +547,47 @@ const markup = (
               <div className="form-group">
                 <label>Rescue Boats</label>
                 {" "}
-                <input type="number" id="allocBoats" className="form-control" min="0" defaultValue="3" required />
+                <input type="number" id="allocBoats" className="form-control" min="0" defaultValue="0" required />
               </div>
               <div className="form-group">
                 <label>Life Jackets</label>
                 {" "}
-                <input type="number" id="allocJackets" className="form-control" min="0" defaultValue="45" required />
+                <input type="number" id="allocJackets" className="form-control" min="0" defaultValue="0" required />
               </div>
             </div>
             <div className="form-grid-2">
               <div className="form-group">
                 <label>Food Packets</label>
                 {" "}
-                <input type="number" id="allocFood" className="form-control" min="0" defaultValue="400" required />
+                <input type="number" id="allocFood" className="form-control" min="0" defaultValue="0" required />
               </div>
               <div className="form-group">
                 <label>Medicine Kits</label>
                 {" "}
-                <input type="number" id="allocMeds" className="form-control" min="0" defaultValue="60" required />
+                <input type="number" id="allocMeds" className="form-control" min="0" defaultValue="0" required />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>Assigned Force *</label>
+                <select id="allocLeadAgency" className="form-control">
+                  <option value="NDRF">NDRF</option>
+                  <option value="SDRF">SDRF</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Assigned Officer Name *</label>
+                <input type="text" id="allocLeadOfficer" className="form-control" placeholder="Officer name" required />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label>Officer ID / Unit</label>
+                <input type="text" id="allocLeadId" className="form-control" placeholder="Badge / Unit ID" />
+              </div>
+              <div className="form-group">
+                <label>Contact / VHF</label>
+                <input type="text" id="allocLeadContact" className="form-control" placeholder="Phone or radio" />
               </div>
             </div>
             <button type="submit" className="btn-save-primary">
@@ -544,10 +614,8 @@ const markup = (
                 <label>Response Force Agency *</label>
                 {" "}
                 <select id="coordAgency" className="form-control">
-                  <option value="NDRF (1st Battalion, Patgaon)">NDRF (1st Battalion, Patgaon)</option>
-                  <option value="SDRF District Unit (Guwahati Central)">SDRF District Unit (Guwahati Central)</option>
-                  <option value="Indian Army (Red Horns Division)">Indian Army (Red Horns Division)</option>
-                  <option value={"River Police & Civil Defence"}>{"River Police & Civil Defence"}</option>
+                  <option value="NDRF">NDRF</option>
+                  <option value="SDRF">SDRF</option>
                 </select>
               </div>
               <div className="form-group">
@@ -584,6 +652,11 @@ const markup = (
                   <option value="Mission Successful">Mission Successful</option>
                 </select>
               </div>
+            </div>
+            <div className="form-group">
+              <label>Assigned Inventory / Assets (e.g. 2 Boats, 20 Jackets, 100 Food)</label>
+              {" "}
+              <input type="text" id="coordInventory" className="form-control" placeholder="e.g. 2 Boats, 20 Jackets, 100 Food, 15 Meds" />
             </div>
             <div className="form-group">
               <label>Force Strength & Assets Deployed</label>

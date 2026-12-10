@@ -15,7 +15,7 @@ export async function OPTIONS() {
 
 export async function GET() {
   try {
-    const allocations = godownService.getAllocations();
+    const allocations = await godownService.getAllocations();
     return NextResponse.json({ success: true, data: allocations }, { headers: corsHeaders() });
   } catch (err) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500, headers: corsHeaders() });

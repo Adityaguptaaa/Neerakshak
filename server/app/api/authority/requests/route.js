@@ -14,14 +14,14 @@ export async function OPTIONS() {
 }
 
 export async function GET() {
-  const requests = authorityService.getRequests();
+  const requests = await authorityService.getRequests();
   return NextResponse.json({ success: true, data: requests }, { headers: corsHeaders() });
 }
 
 export async function POST(req) {
   try {
     const body = await req.json();
-    const created = authorityService.addRequest(body);
+    const created = await authorityService.addRequest(body);
     return NextResponse.json({ success: true, data: created }, { headers: corsHeaders() });
   } catch (e) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500, headers: corsHeaders() });
@@ -31,9 +31,14 @@ export async function POST(req) {
 export async function PATCH(req) {
   try {
     const body = await req.json();
-    const { id, index, decision, reason } = body;
+    const { id, index, decision, reason, leadAgency, leadOfficerName, leadOfficerId, leadOfficerContact } = body;
     const target = id !== undefined ? id : index;
-    const updated = authorityService.updateRequestDecision(target, decision, reason);
+    const updated = await authorityService.updateRequestDecision(target, decision, reason, {
+      leadAgency,
+      leadOfficerName,
+      leadOfficerId,
+      leadOfficerContact
+    });
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Request not found' }, { status: 404, headers: corsHeaders() });
     }

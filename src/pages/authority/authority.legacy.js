@@ -402,23 +402,21 @@ export default function initAuthorityPage() {
                   <div>
                     <label style="font-size:10.5px; color:#475569; display:block; margin-bottom:3px; font-weight:600;">Responding Agency *</label>
                     <select id="assessLeadAgency" class="form-control" style="padding:5px 8px; font-size:11.5px;">
-                      <option value="NDRF (1st Bn)" ${existingAlloc?.leadAgency?.includes('NDRF') ? 'selected' : ''}>NDRF (1st Bn)</option>
-                      <option value="SDRF (River Column)" ${existingAlloc?.leadAgency?.includes('SDRF') ? 'selected' : ''}>SDRF (River Column)</option>
-                      <option value="District Civil Defense" ${existingAlloc?.leadAgency?.includes('Civil Defense') ? 'selected' : ''}>District Civil Defense</option>
-                      <option value="Disaster Volunteer Lead" ${existingAlloc?.leadAgency?.includes('Volunteer') ? 'selected' : ''}>Disaster Volunteer Lead</option>
+                      <option value="NDRF" ${existingAlloc?.leadAgency?.includes('NDRF') ? 'selected' : ''}>NDRF</option>
+                      <option value="SDRF" ${existingAlloc?.leadAgency?.includes('SDRF') ? 'selected' : ''}>SDRF</option>
                     </select>
                   </div>
                   <div>
                     <label style="font-size:10.5px; color:#475569; display:block; margin-bottom:3px; font-weight:600;">Officer / Lead Name *</label>
-                    <input type="text" id="assessLeadOfficer" class="form-control" placeholder="e.g. Insp. Rajesh Kalita" value="${existingAlloc?.leadOfficerName || 'Inspector Rajesh Kalita'}" style="padding:5px 8px; font-size:11.5px;" required />
+                    <input type="text" id="assessLeadOfficer" class="form-control" placeholder="Enter officer name" value="${existingAlloc?.leadOfficerName || ''}" style="padding:5px 8px; font-size:11.5px;" required />
                   </div>
                   <div>
                     <label style="font-size:10.5px; color:#475569; display:block; margin-bottom:3px; font-weight:600;">Badge / Service ID *</label>
-                    <input type="text" id="assessLeadId" class="form-control" placeholder="e.g. NDRF-1BN-842" value="${existingAlloc?.leadOfficerId || 'NDRF-1BN-842'}" style="padding:5px 8px; font-size:11.5px;" required />
+                    <input type="text" id="assessLeadId" class="form-control" placeholder="Officer ID / Unit" value="${existingAlloc?.leadOfficerId || ''}" style="padding:5px 8px; font-size:11.5px;" required />
                   </div>
                   <div>
                     <label style="font-size:10.5px; color:#475569; display:block; margin-bottom:3px; font-weight:600;">Contact / VHF Channel</label>
-                    <input type="text" id="assessLeadContact" class="form-control" placeholder="e.g. +91 94350-12345" value="${existingAlloc?.leadOfficerContact || '+91 94350-12345'}" style="padding:5px 8px; font-size:11.5px;" />
+                    <input type="text" id="assessLeadContact" class="form-control" placeholder="Phone / VHF channel" value="${existingAlloc?.leadOfficerContact || ''}" style="padding:5px 8px; font-size:11.5px;" />
                   </div>
                 </div>
               </div>
@@ -436,46 +434,37 @@ export default function initAuthorityPage() {
         }
       }
 
-      // 4. Resource Requests & Approval Desk (Merged)
-      const reqFilter = document.getElementById('requestStatusFilter')?.value || 'ALL';
-      const indexedRequests = (requests || []).map((item, idx) => ({ ...item, idx }));
-      const filteredRequests = indexedRequests.filter(r => reqFilter === 'ALL' || r.status === reqFilter);
+      // 4. Resource Requests & Approval Desk (Only active Pending requests; processed vanish)
+      const pendingList = (requests || []).filter(r => r && !r.isProcessed && r.status === 'Pending');
 
       const renderMergedReqCards = (list) => {
         if (!list || list.length === 0) {
-          return `<div style="grid-column:1/-1; text-align:center; padding:24px; border:1.5px dashed #9cc3e6; border-radius:12px; color:var(--text-muted);"><i class="fas fa-inbox" style="font-size:24px; color:#94a3b8; margin-bottom:8px; display:block;"></i>No resource requests found for this filter.</div>`;
+          return `<div style="grid-column:1/-1; text-align:center; padding:24px; border:1.5px dashed #9cc3e6; border-radius:12px; color:var(--text-muted);"><i class="fas fa-inbox" style="font-size:24px; color:#94a3b8; margin-bottom:8px; display:block;"></i>No pending field resource requests.</div>`;
         }
         return list.map(r => `
           <div class="decision-card">
             <div class="dc-top">
               <div>
                 <h4>${r.id} • ${r.village}</h4>
-                <span style="font-size:11px; color:var(--text-muted); font-weight:600;">From: ${r.from || 'Field Relief Officer'}</span>
+                <span style="font-size:11px; color:var(--text-muted); font-weight:600;">From: ${r.from || 'Ground Officer'} • ${r.timestamp || ''}</span>
               </div>
               <span class="status-pill ${getSevPill(r.status)}">${r.status}</span>
             </div>
             <div class="dc-meta-box">
-              <span>Requested: <strong>${r.items}</strong></span>
+              <span>Requested Resources: <strong>${r.items}</strong></span>
               <span>Urgency: <strong>${r.urgency || 'High'}</strong></span>
             </div>
-            <p style="margin:0; font-size:11.5px; color:var(--text-body);"><strong>Decision Note:</strong> ${r.reason || 'Pending verification'}</p>
-            ${r.status === 'Pending' ? `
-              <div class="dc-actions">
-                <button type="button" class="btn-card-action approve" onclick="window.openDecisionModal(${r.idx}, 'Approved')"><i class="fas fa-check"></i> Approve & Send to Godown</button>
-                <button type="button" class="btn-card-action reject" onclick="window.openDecisionModal(${r.idx}, 'Rejected')"><i class="fas fa-xmark"></i> Reject with Reason</button>
-              </div>
-            ` : `
-              <div style="margin-top:8px; padding-top:6px; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted);">
-                <span>Status: <strong style="color:${r.status === 'Approved' ? '#16a34a' : '#dc2626'}">${r.status}</strong></span>
-                <span><i class="fas fa-shield-halved"></i> DDMA Recorded</span>
-              </div>
-            `}
+            <p style="margin:0; font-size:11.5px; color:var(--text-body);"><strong>Field Note:</strong> ${r.reason || 'Awaiting DDMA approval'}</p>
+            <div class="dc-actions">
+              <button type="button" class="btn-card-action approve" onclick="window.openDecisionModal('${r.id}', 'Approved')"><i class="fas fa-check"></i> Approve & Send to Godown</button>
+              <button type="button" class="btn-card-action reject" onclick="window.openDecisionModal('${r.id}', 'Rejected')"><i class="fas fa-xmark"></i> Reject</button>
+            </div>
           </div>
         `).join('');
       };
 
       const allReqsGrid = document.getElementById('allRequestsGrid');
-      if (allReqsGrid) allReqsGrid.innerHTML = renderMergedReqCards(filteredRequests);
+      if (allReqsGrid) allReqsGrid.innerHTML = renderMergedReqCards(pendingList);
 
       // 5. Enhanced Interactive Godown Dispatch & Ground Delivery Tracking
       const trackGrid = document.getElementById('trackingGrid');
@@ -520,47 +509,90 @@ export default function initAuthorityPage() {
         }
       }
 
-      // 6. Upgraded Multi-Agency NDRF / SDRF Tactical Coordination & SITREP
-      const coordGrid = document.getElementById('coordRecordsGrid');
-      if (coordGrid) {
-        coordGrid.innerHTML = (!coordinations || coordinations.length === 0)
-          ? `<div style="grid-column:1/-1; text-align:center; padding:18px; color:var(--text-muted);">No NDRF/SDRF coordination updates recorded.</div>`
-          : coordinations.map(c => {
-            const sectorName = c.sector || c.operationLocation || 'District Sector';
-            const cmdName = c.commander || c.contactOfficer || 'Incident Commander';
-            const phone = c.contact || c.contactPhone || 'VHF Ch-07 / DEOC Hotline';
-            const assets = c.strength || c.teamStrength || 'Rescue Column & Flood Evacuation Team';
-            const statusLabel = c.status || c.operationalStatus || 'Assigned & Deployed';
-            const sitrep = c.callLog || c.update || c.latestCoordinationBrief || c.assistanceRequested || 'Field rescue underway.';
-            const timeLabel = c.timestamp || (c.updatedAt ? new Date(c.updatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Live');
+      // 6. Real NDRF & SDRF Officer + Inventory Assignment Tabs (Zero dummy data)
+      const combinedForceMap = new Map();
+      (coordinations || []).forEach(c => {
+        if (!c || c.isClosed || c.isCompleted) return;
+        const key = String(c.allocId || c.id || `${c.agency}-${c.sector}-${c.commander}`);
+        combinedForceMap.set(key, c);
+      });
+      (allocations || []).forEach(a => {
+        if (!a || a.isClosed || a.caseClosed || !a.leadAgency || !a.leadOfficerName) return;
+        const key = String(a.id);
+        if (!combinedForceMap.has(key)) {
+          combinedForceMap.set(key, {
+            id: `CRD-${a.id}`,
+            allocId: a.id,
+            requestId: a.requestId || '',
+            agency: a.leadAgency,
+            sector: a.village,
+            commander: a.leadOfficerId ? `${a.leadOfficerName} (${a.leadOfficerId})` : a.leadOfficerName,
+            contact: a.leadOfficerContact || 'DEOC Channel',
+            status: a.godownStatus || 'Assigned',
+            assignedInventory: {
+              boats: a.boats || 0,
+              jackets: a.jackets || a.lifeJackets || 0,
+              food: a.food || a.foodPackets || 0,
+              meds: a.meds || a.medicalKits || 0,
+              tents: a.tents || 0,
+              summary: a.summary
+            },
+            update: `Assigned ${a.summary} to ${a.leadOfficerName} (${a.leadAgency})`,
+            timestamp: a.timestamp || 'Live'
+          });
+        }
+      });
 
-            return `
-              <div class="decision-card">
-                <div class="dc-top">
-                  <div>
-                    <h4><i class="fas fa-shield-halved" style="color:#0284c7; margin-right:4px;"></i>${c.agency || 'NDRF / SDRF'}</h4>
-                    <span style="font-size:11px; color:var(--text-muted); font-weight:600;"><i class="fas fa-location-dot" style="color:#ef4444;"></i> Sector: <strong>${sectorName}</strong></span>
-                  </div>
-                  <span class="status-pill ${statusLabel === 'Mission Successful' ? 'st-normal' : (statusLabel === 'On Standby at Staging Area' ? 'st-moderate' : 'st-approved')}">${statusLabel}</span>
+      const allForceItems = Array.from(combinedForceMap.values());
+      const ndrfList = allForceItems.filter(c => /ndrf/i.test(String(c.agency || '')));
+      const sdrfList = allForceItems.filter(c => /sdrf/i.test(String(c.agency || '')));
+
+      const navNdrf = document.getElementById('navNdrfBadge');
+      if (navNdrf) navNdrf.textContent = ndrfList.length;
+      const navSdrf = document.getElementById('navSdrfBadge');
+      if (navSdrf) navSdrf.textContent = sdrfList.length;
+
+      const renderForceCards = (list, label) => {
+        if (!list || list.length === 0) {
+          return `<div style="grid-column:1/-1; text-align:center; padding:24px; border:1.5px dashed #9cc3e6; border-radius:12px; color:var(--text-muted);"><i class="fas fa-user-shield" style="font-size:22px; color:#94a3b8; margin-bottom:8px; display:block;"></i>No ${label} officer or inventory assignments yet. Allocate resources or approve a request to assign a ${label} officer.</div>`;
+        }
+        return list.map(c => {
+          const sectorName = c.sector || c.operationLocation || 'Assigned Sector';
+          const cmdName = c.commander || c.contactOfficer || 'Assigned Officer';
+          const phone = c.contact || c.contactPhone || 'DEOC Channel';
+          const statusLabel = c.status || c.operationalStatus || 'Assigned & Deployed';
+          const invSummary = (c.assignedInventory && c.assignedInventory.summary) || c.inventorySummary || c.assistanceRequested || '';
+          const sitrep = c.callLog || c.update || c.latestCoordinationBrief || '';
+          const timeLabel = c.timestamp || (c.updatedAt ? new Date(c.updatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Live');
+          return `
+            <div class="decision-card">
+              <div class="dc-top">
+                <div>
+                  <h4><i class="fas fa-user-shield" style="color:#0284c7; margin-right:5px;"></i>${cmdName}</h4>
+                  <span style="font-size:11px; color:var(--text-muted); font-weight:600;"><i class="fas fa-location-dot" style="color:#ef4444;"></i> ${sectorName} • ${c.agency}</span>
                 </div>
-                <div class="dc-meta-box">
-                  <span>Lead Officer: <strong>${cmdName}</strong></span>
-                  <span>Radio / Contact: <strong>${phone}</strong></span>
-                </div>
-                <div style="font-size:11px; color:var(--text-body); margin-top:4px;">
-                  Deployment Strength: <strong>${assets}</strong>
-                </div>
-                <div class="officer-call-box">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-                    <strong style="color:var(--navy-deep); font-size:11px;"><i class="fas fa-headset" style="color:var(--river-blue);"></i> Official Radio / SITREP Log:</strong>
-                    <span style="font-size:10px; color:#64748b; font-weight:700;">${timeLabel}</span>
-                  </div>
-                  <p style="margin:0; font-size:11.5px; color:var(--text-body); line-height:1.45;">${sitrep}</p>
-                </div>
+                <span class="status-pill st-approved">${statusLabel}</span>
               </div>
-            `;
-          }).join('');
-      }
+              <div class="dc-meta-box">
+                <span>Contact: <strong>${phone}</strong></span>
+                ${c.allocId ? `<span>Order Ref: <strong>${c.allocId}${c.requestId ? ` (${c.requestId})` : ''}</strong></span>` : `<span>Logged: <strong>${timeLabel}</strong></span>`}
+              </div>
+              ${invSummary ? `
+                <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:8px 10px; margin-top:6px; font-size:11.5px;">
+                  <strong style="color:#0369a1;"><i class="fas fa-boxes-stacked"></i> Assigned Inventory:</strong>
+                  <div style="margin-top:2px; font-weight:700; color:var(--navy-deep);">${invSummary}</div>
+                </div>
+              ` : ''}
+              ${sitrep ? `<p style="margin:6px 0 0; font-size:11.5px; color:var(--text-body);">${sitrep}</p>` : ''}
+            </div>
+          `;
+        }).join('');
+      };
+
+      const ndrfGrid = document.getElementById('ndrfRecordsGrid');
+      if (ndrfGrid) ndrfGrid.innerHTML = renderForceCards(ndrfList, 'NDRF');
+      const sdrfGrid = document.getElementById('sdrfRecordsGrid');
+      if (sdrfGrid) sdrfGrid.innerHTML = renderForceCards(sdrfList, 'SDRF');
 
       // 7. Operation Management
       const opsGrid = document.getElementById('operationsGrid');
@@ -845,16 +877,27 @@ export default function initAuthorityPage() {
     }
 
     try {
-      const b = Number(document.getElementById('assessBoats')?.value || 2);
-      const j = Number(document.getElementById('assessJackets')?.value || 30);
-      const f = Number(document.getElementById('assessFood')?.value || 300);
-      const m = Number(document.getElementById('assessMeds')?.value || 50);
+      const b = Math.max(0, Number(document.getElementById('assessBoats')?.value ?? 0) || 0);
+      const j = Math.max(0, Number(document.getElementById('assessJackets')?.value ?? 0) || 0);
+      const f = Math.max(0, Number(document.getElementById('assessFood')?.value ?? 0) || 0);
+      const m = Math.max(0, Number(document.getElementById('assessMeds')?.value ?? 0) || 0);
       const summary = `${b} Boats, ${j} Jackets, ${f} Food, ${m} Meds`;
 
-      const leadAgency = document.getElementById('assessLeadAgency')?.value || 'NDRF (1st Bn)';
-      const leadOfficerName = document.getElementById('assessLeadOfficer')?.value?.trim() || 'Inspector Rajesh Kalita';
-      const leadOfficerId = document.getElementById('assessLeadId')?.value?.trim() || 'NDRF-1BN-842';
-      const leadOfficerContact = document.getElementById('assessLeadContact')?.value?.trim() || '+91 94350-12345';
+      const leadAgency = document.getElementById('assessLeadAgency')?.value || 'NDRF';
+      const leadOfficerName = (document.getElementById('assessLeadOfficer')?.value || '').trim();
+      const leadOfficerId = (document.getElementById('assessLeadId')?.value || '').trim();
+      const leadOfficerContact = (document.getElementById('assessLeadContact')?.value || '').trim();
+
+      if (!leadOfficerName) {
+        showToast('Please enter the Assigned NDRF/SDRF Officer Name before transmitting.');
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.style.opacity = '1';
+          submitBtn.style.pointerEvents = 'auto';
+          submitBtn.innerHTML = `<i class="fas fa-paper-plane"></i> Send Allocation to Godown`;
+        }
+        return;
+      }
 
       const vClean = String(villageName || '').trim().toLowerCase();
       const vObj = (state.villages || []).find(v => v.name && v.name.trim().toLowerCase() === vClean);
@@ -862,15 +905,13 @@ export default function initAuthorityPage() {
         vObj.assessedNeed = { boats: b, jackets: j, food: f, meds: m };
       }
 
-      const existing = (state.allocations || []).find(a => a.village && a.village.trim().toLowerCase() === vClean);
-
       showToast(`Forwarding assessed allocation with escort officer to Godown Manager...`);
       await allocateDirectResourcesApi(villageName, summary, {
         leadAgency,
         leadOfficerName,
         leadOfficerId,
         leadOfficerContact
-      });
+      }, { boats: b, jackets: j, food: f, meds: m });
 
       // Close assessment panel immediately after successful single transmission
       isAssessmentPanelOpen = false;
@@ -881,27 +922,34 @@ export default function initAuthorityPage() {
       window.authorityState = state;
       renderAllAuthorityViews();
 
-      if (existing) {
-        showToast(`Allocation ${existing.id} updated! Officer ${leadOfficerName} (${leadAgency}) synced in Tracking.`);
-      } else {
-        showToast(`Allocation for ${villageName} sent to Godown! Single record logged in Tracking.`);
-      }
+      showToast(`Allocation transmitted to Godown & assigned to ${leadOfficerName} (${leadAgency}).`);
     } finally {
       isTransmittingAllocation = false;
     }
   }
 
-  function openDecisionModal(idx, type) {
-    const req = (state.requests || [])[idx];
+  function openDecisionModal(reqId, type) {
+    const req = (state.requests || []).find(r => r.id === reqId);
     if (!req) return;
-    const idxInput = document.getElementById('decReqIdx');
-    if (idxInput) idxInput.value = idx;
+    const idInput = document.getElementById('decReqId');
+    if (idInput) idInput.value = req.id;
     const typeInput = document.getElementById('decType');
     if (typeInput) typeInput.value = type;
     const heading = document.getElementById('decModalHeading');
     if (heading) heading.textContent = `${type === 'Approved' ? 'Approve' : 'Reject'} Request (${req.id})`;
     const summary = document.getElementById('decSummaryBox');
-    if (summary) summary.innerHTML = `<strong>${req.village}</strong> — ${req.items}`;
+    if (summary) summary.innerHTML = `<strong>${req.village}</strong> • From: ${req.from || 'Ground Officer'}<br/>Requested: <strong>${req.items}</strong>`;
+    const assignBox = document.getElementById('decAssignBox');
+    if (assignBox) assignBox.style.display = type === 'Approved' ? 'block' : 'none';
+    const officerInp = document.getElementById('decLeadOfficer');
+    if (officerInp) {
+      officerInp.required = type === 'Approved';
+      officerInp.value = '';
+    }
+    const idInp = document.getElementById('decLeadId');
+    if (idInp) idInp.value = '';
+    const conInp = document.getElementById('decLeadContact');
+    if (conInp) conInp.value = '';
     const reasonInput = document.getElementById('decReasonTxt');
     if (reasonInput) reasonInput.value = type === 'Approved' ? 'Approved per flood severity assessment; forwarded to Godown Manager.' : '';
     const btn = document.getElementById('decSubmitBtn');
@@ -915,15 +963,33 @@ export default function initAuthorityPage() {
 
   async function confirmRequestDecision(e) {
     if (e && e.preventDefault) e.preventDefault();
-    const idx = Number(document.getElementById('decReqIdx')?.value || 0);
+    const reqId = (document.getElementById('decReqId')?.value || '').trim();
     const type = document.getElementById('decType')?.value || 'Approved';
     const reason = (document.getElementById('decReasonTxt')?.value || '').trim();
+    const leadAgency = document.getElementById('decLeadAgency')?.value || 'NDRF';
+    const leadOfficerName = (document.getElementById('decLeadOfficer')?.value || '').trim();
+    const leadOfficerId = (document.getElementById('decLeadId')?.value || '').trim();
+    const leadOfficerContact = (document.getElementById('decLeadContact')?.value || '').trim();
+
+    if (type === 'Approved' && !leadOfficerName) {
+      showToast('Please enter the Assigned NDRF/SDRF Officer Name to approve.');
+      return;
+    }
 
     closeModal('decisionModal');
-    showToast(`Processing decision for Request...`);
-    await confirmRequestDecisionApi(idx, type, reason);
+    showToast(`Processing ${type} decision for ${reqId}...`);
+    await confirmRequestDecisionApi(reqId, type, reason, {
+      leadAgency,
+      leadOfficerName,
+      leadOfficerId,
+      leadOfficerContact
+    });
+    state = getCurrentAuthorityState();
+    window.authorityState = state;
     renderAllAuthorityViews();
-    showToast(`Request marked as ${type} and synced with Godown.`);
+    showToast(type === 'Approved'
+      ? `Approved ${reqId} -> Sent full items to Godown & synced ${leadOfficerName} (${leadAgency}).`
+      : `Rejected ${reqId} and cleared from pending queue.`);
   }
 
   function openDirectAllocModal() {
@@ -932,8 +998,12 @@ export default function initAuthorityPage() {
       const villages = state.villages || [];
       sel.innerHTML = villages.length
         ? villages.map(v => `<option value="${v.name}">${v.name} (${v.severity})</option>`).join('')
-        : `<option value="Palashbari Ward 2">Palashbari Ward 2</option>`;
+        : `<option value="Assigned Sector">Assigned Sector</option>`;
     }
+    ['allocLeadOfficer', 'allocLeadId', 'allocLeadContact'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
     const modal = document.getElementById('directAllocModal');
     if (modal) modal.classList.add('open');
   }
@@ -941,51 +1011,59 @@ export default function initAuthorityPage() {
   async function submitDirectAllocation(e) {
     if (e && e.preventDefault) e.preventDefault();
     const village = document.getElementById('allocVillageSel')?.value || 'Sector Village';
-    const b = document.getElementById('allocBoats')?.value || 0;
-    const j = document.getElementById('allocJackets')?.value || 0;
-    const f = document.getElementById('allocFood')?.value || 0;
-    const m = document.getElementById('allocMeds')?.value || 0;
+    const b = Math.max(0, Number(document.getElementById('allocBoats')?.value ?? 0) || 0);
+    const j = Math.max(0, Number(document.getElementById('allocJackets')?.value ?? 0) || 0);
+    const f = Math.max(0, Number(document.getElementById('allocFood')?.value ?? 0) || 0);
+    const m = Math.max(0, Number(document.getElementById('allocMeds')?.value ?? 0) || 0);
     const summary = `${b} Boats, ${j} Jackets, ${f} Food, ${m} Meds`;
 
+    const leadAgency = document.getElementById('allocLeadAgency')?.value || 'NDRF';
+    const leadOfficerName = (document.getElementById('allocLeadOfficer')?.value || '').trim();
+    const leadOfficerId = (document.getElementById('allocLeadId')?.value || '').trim();
+    const leadOfficerContact = (document.getElementById('allocLeadContact')?.value || '').trim();
+
     closeModal('directAllocModal');
-    await allocateDirectResourcesApi(village, summary);
+    await allocateDirectResourcesApi(village, summary, {
+      leadAgency,
+      leadOfficerName,
+      leadOfficerId,
+      leadOfficerContact
+    }, { boats: b, jackets: j, food: f, meds: m });
+    state = getCurrentAuthorityState();
+    window.authorityState = state;
     renderAllAuthorityViews();
-    showToast(`Allocation transmitted to Godown Manager for ${village}.`);
+    showToast(`Allocation transmitted to Godown for ${village} & logged under ${leadAgency}.`);
   }
 
-  function openCoordModal() {
-    const s = document.getElementById('coordSector');
-    if (s) s.value = '';
-    const c = document.getElementById('coordCommander');
-    if (c) c.value = '';
-    const des = document.getElementById('coordDesignation');
-    if (des) des.value = '';
-    const con = document.getElementById('coordContact');
-    if (con) con.value = '';
-    const str = document.getElementById('coordStrength');
-    if (str) str.value = '';
-    const u = document.getElementById('coordUpdate');
-    if (u) u.value = '';
+  function openCoordModal(defaultAgency = '') {
+    const ag = document.getElementById('coordAgency');
+    if (ag && defaultAgency) ag.value = defaultAgency;
+    ['coordSector', 'coordCommander', 'coordDesignation', 'coordContact', 'coordStrength', 'coordInventory', 'coordUpdate'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
     const modal = document.getElementById('coordModal');
     if (modal) modal.classList.add('open');
   }
 
   async function submitCoordRecord(e) {
     if (e && e.preventDefault) e.preventDefault();
-    const agency = document.getElementById('coordAgency')?.value || 'NDRF (1st Battalion, Patgaon)';
+    const agency = document.getElementById('coordAgency')?.value || 'NDRF';
     const sector = (document.getElementById('coordSector')?.value || '').trim() || 'Assigned District Sector';
-    const commander = (document.getElementById('coordCommander')?.value || '').trim() || 'Incident Officer';
-    const designation = (document.getElementById('coordDesignation')?.value || '').trim() || 'Unit Commander';
-    const contact = (document.getElementById('coordContact')?.value || '').trim() || 'VHF Ch-07 / Radio';
+    const commander = (document.getElementById('coordCommander')?.value || '').trim();
+    const contact = (document.getElementById('coordContact')?.value || '').trim() || 'DEOC Channel';
     const status = document.getElementById('coordStatus')?.value || 'Deployed On Water';
-    const strength = (document.getElementById('coordStrength')?.value || '').trim() || 'Deep-Water Rescue Personnel';
-    const update = (document.getElementById('coordUpdate')?.value || '').trim() || 'Radio SITREP logged.';
+    const strength = (document.getElementById('coordStrength')?.value || '').trim();
+    const inventorySummary = (document.getElementById('coordInventory')?.value || '').trim();
+    const update = (document.getElementById('coordUpdate')?.value || '').trim() || 'Deployment recorded.';
 
     closeModal('coordModal');
-    showToast(`Logging multi-agency update with ${agency}...`);
-    await logCoordinationApi(agency, sector, update, commander, contact, strength, status);
+    showToast(`Logging deployment with ${agency}...`);
+    await logCoordinationApi(agency, sector, update, commander, contact, strength, status, inventorySummary);
+    state = getCurrentAuthorityState();
+    window.authorityState = state;
     renderAllAuthorityViews();
-    showToast(`Recorded official SITREP with ${commander} (${agency}).`);
+    showToast(`Recorded ${agency} deployment for ${commander || sector}.`);
   }
 
   function openOperationModal() {

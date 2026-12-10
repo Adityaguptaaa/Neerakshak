@@ -14,6 +14,6 @@ export async function OPTIONS() {
 }
 
 export async function GET() {
-  const data = authorityService.getLogs();
+  const data = await authorityService.getLogs();
   return NextResponse.json({ success: true, data }, { headers: corsHeaders() });
 }

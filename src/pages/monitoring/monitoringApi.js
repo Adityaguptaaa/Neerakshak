@@ -240,23 +240,17 @@ export async function updateDiscrepancyStatusApi(payload) {
  * Close a Post-Operation Return Case after dual verification
  */
 export async function closeReturnCaseApi(payload) {
-  try {
-    const res = await fetch('/api/monitoring/cases/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.success) {
-        await fetchFullMonitoringState();
-        return json.data;
-      }
-    }
-  } catch (err) {
-    console.warn('closeReturnCaseApi failed:', err);
+  const res = await fetch('/api/monitoring/cases/close', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.success === false) {
+    throw new Error(json.error || 'Cannot close case until both Ground and Godown verify the return.');
   }
-  return { success: true, caseId: payload.caseId, status: 'Closed' };
+  await fetchFullMonitoringState();
+  return json.data;
 }
 
 /**

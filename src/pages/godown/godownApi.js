@@ -180,83 +180,18 @@ export async function updateStockItemApi(itemData) {
 export async function confirmDispatchApi(dispatchData) {
   if (!cachedState) cachedState = getDefaultGodownSeed();
 
-  const idx = Number(dispatchData.allocIndex);
-  const vehicle = dispatchData.vehicle;
-  const dest = dispatchData.dest;
-  const dt = dispatchData.dispatchTime || 'Just now';
   const refNo = dispatchData.refNo || `DSP-2026-${Math.floor(880 + Math.random() * 90)}`;
-
-  let alloc = null;
-  if (!isNaN(idx) && idx >= 0 && cachedState.allocations && cachedState.allocations[idx]) {
-    alloc = cachedState.allocations[idx];
-  } else if (dispatchData.allocId && cachedState.allocations) {
-    alloc = cachedState.allocations.find(a => a.id === dispatchData.allocId);
+  const res = await fetch(`${API_BASE}/dispatch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...dispatchData, refNo })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.success === false) {
+    throw new Error(json.error || 'Dispatch blocked due to stock shortage.');
   }
-
-  if (alloc) {
-    alloc.status = 'Dispatched';
-    alloc.vehicle = vehicle;
-    alloc.driver = dispatchData.driver || alloc.driver;
-    alloc.dispatchTime = dt;
-    alloc.refNo = refNo;
-    alloc.progress = 65;
-
-    // Deduct stock safely across all matching items (never negative, deduct from stock with avail > 0)
-    const deductResource = (keywords, neededQty) => {
-      let rem = Number(neededQty) || 0;
-      if (rem <= 0 || !cachedState.inventory) return;
-      for (const item of cachedState.inventory) {
-        if (rem <= 0) break;
-        const cat = ((item.category || '') + ' ' + (item.name || '')).toLowerCase();
-        const match = keywords.some(k => cat.includes(k.toLowerCase()));
-        if (match && Number(item.available) > 0) {
-          const avail = Number(item.available);
-          const take = Math.min(avail, rem);
-          item.available = Math.max(0, avail - take);
-          item.allocated = Math.max(0, (Number(item.allocated) || 0) - take);
-          item.dispatched = (Number(item.dispatched) || 0) + take;
-          if (item.available <= 0) {
-            item.condition = 'Out of Stock';
-          } else if (item.available <= (Number(item.minLimit) || 10)) {
-            item.condition = 'Low Stock';
-          }
-          rem -= take;
-        }
-      }
-    };
-
-    deductResource(['boat'], dispatchData.boats !== undefined ? dispatchData.boats : (alloc.needs?.boats || 0));
-    deductResource(['jacket'], dispatchData.jackets !== undefined ? dispatchData.jackets : (alloc.needs?.jackets || 0));
-    deductResource(['food', 'ration'], dispatchData.food !== undefined ? dispatchData.food : (alloc.needs?.food || 0));
-    deductResource(['medicine', 'med', 'kit'], dispatchData.meds !== undefined ? dispatchData.meds : (alloc.needs?.meds || 0));
-
-    if (!cachedState.movements) cachedState.movements = [];
-    cachedState.movements.unshift({
-      time: 'Just now',
-      type: 'DISPATCH',
-      item: alloc.summary || 'Emergency Relief Supplies',
-      party: `To: ${dest || alloc.destination}`,
-      note: `Ref: ${refNo} • Vehicle: ${vehicle} (Awaiting Ground Officer Verification)`
-    });
-
-    notifySync(cachedState);
-  }
-
-  try {
-    const res = await fetch(`${API_BASE}/dispatch`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...dispatchData, refNo })
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.data) return json.data;
-    }
-  } catch (e) {
-    console.warn('Backend dispatch sync caught:', e.message);
-  }
-
-  return { success: true, refNo, allocation: alloc };
+  await fetchGodownState();
+  return json.data || { success: true, refNo };
 }
 
 /**

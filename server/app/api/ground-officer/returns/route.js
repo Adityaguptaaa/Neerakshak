@@ -14,6 +14,9 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const ret = await groundOfficerService.submitReturnVerification(body);
+    if (ret && ret.success === false) {
+      return NextResponse.json({ success: false, error: ret.error }, { status: ret.status || 400 });
+    }
     return NextResponse.json({ success: true, data: ret });
   } catch (err) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });

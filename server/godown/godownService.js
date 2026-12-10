@@ -44,6 +44,10 @@ export const godownService = {
 
   logReturn(returnData) {
     return godownDb.recordAreaReturn(returnData);
+  },
+
+  verifyReturnRestock(verifyData) {
+    return godownDb.verifyWarehouseRestock(verifyData);
   }
 };
 
